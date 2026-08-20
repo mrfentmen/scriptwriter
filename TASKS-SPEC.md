@@ -527,6 +527,50 @@ buttons present). All green in CI.
 
 ---
 
+## Task 17 — Trash, stats depth, sample, and site polish [DONE]
+
+**Purpose.** Complete the "never lose a word" promise with a recoverable
+soft delete; make the Stats panel genuinely useful; and give the site a
+finished feel (sample content, favicon, link previews, branded errors).
+
+**Scope.**
+- **Trash (soft delete).** `scripts.deleted_at` column (fresh schema + one-
+  line forward migration). `DeleteScript` now soft-deletes (marks the row),
+  clears any share token (a trashed script's public link dies), and the
+  script disappears from the active list, workspace, and share lookups
+  (`deleted_at IS NULL` filters everywhere). `GET /scripts/trash` lists
+  trashed scripts; `POST /scripts/{id}/restore` un-deletes; `POST
+  /scripts/{id}/purge` is the single irreversible action, only for
+  owner-owned trashed rows. Version history rides along (FK cascade on
+  purge).
+- **Stats depth.** The Stats panel now reports per-character *spoken words*
+  (dialogue after a cue, parentheticals excluded) alongside cue counts, and
+  each scene in the index is clickable — it jumps the editor cursor to that
+  scene's line.
+- **Sample screenplay.** A "Sample" toolbar button loads a starter
+  screenplay (with confirm when the editor has content), so a new writer
+  immediately sees the formatting contract.
+- **Favicon + meta.** `/favicon.svg` (inline SVG clapperboard, cached) is
+  linked from every template head; the share page carries `og:title` /
+  `og:description` (logline, else a content snippet) so pasted links
+  preview; the login page carries site-level OG tags.
+- **robots.txt + branded errors.** `/robots.txt` disallows crawlers from
+  the session-scoped `/scripts` and `/auth` paths. `renderError` now emits
+  a branded page with the correct status code, a message, and a way back
+  (this replaced the old bare-text `http.Error`).
+- **Session-expiry UX.** A CSRF rejection in the editor now shows
+  "Session expired — sign in again" with a working link instead of a dead
+  message.
+
+**Acceptance criteria.** `TestTrashLifecycle` (delete → hidden from list,
+404 workspace, visible in trash; restore → back with content; purge → gone
+from both; non-owner restore → 404). `TestStaticAssetsAndErrorPage`
+(favicon/robots public, branded 404 carries the right status + page, login
+has favicon + OG). Stats logic verified with node (cue counts, spoken word
+counts, scene line numbers). All green in CI.
+
+---
+
 ## Definition of done for the whole effort
 
 Every [PENDING] task above is checked off, `go test ./...` is green in CI,

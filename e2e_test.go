@@ -754,6 +754,127 @@ func TestShareHistoryFDXAndWordGoal(t *testing.T) {
 	}
 }
 
+func TestTrashLifecycle(t *testing.T) {
+	userID := mustCreateUser(t, "sub-trash", "trash@example.com", "Trash")
+	cookie, csrf := authCookieWithCSRF(userID, "Trash")
+
+	id := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, id, "Doomed", "", "INT. ROOM - DAY\nJOHN\nGone soon.")
+
+	// Delete (soft): disappears from the list, workspace 404s, trash shows it
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/delete", id), strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("delete: expected 302, got %d", rec.Code)
+	}
+	scripts, err := store.ListScripts(userID)
+	if err != nil || len(scripts) != 0 {
+		t.Errorf("active list should be empty after soft delete (got %d)", len(scripts))
+	}
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d", id), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("workspace after delete: expected 404, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/scripts/trash", nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Doomed") || !strings.Contains(rec.Body.String(), "Restore") {
+		t.Errorf("trash page missing deleted script: %d", rec.Code)
+	}
+
+	// Share links die with the script (token cleared on delete)
+	// (covered implicitly: token was never set; the point is GetScriptByShareToken
+	// filters deleted rows) — restore instead:
+
+	// Restore brings it back to the active list with content intact
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/restore", id), strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("restore from trash: expected 302, got %d", rec.Code)
+	}
+	sc, err := store.GetScript(userID, id)
+	if err != nil || sc == nil || !strings.Contains(sc.Content, "Gone soon.") {
+		t.Errorf("script not restored with content intact: %v", err)
+	}
+
+	// Delete again, then purge: gone for real
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/delete", id), strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/purge", id), strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("purge: expected 302, got %d", rec.Code)
+	}
+	if sc, _ := store.GetScript(userID, id); sc != nil {
+		t.Errorf("purged script should not be readable")
+	}
+	if trashed, _ := store.ListTrash(userID); len(trashed) != 0 {
+		t.Errorf("trash should be empty after purge")
+	}
+
+	// Ownership: another user's restore attempt on the purged script gets a 404
+	other := mustCreateUser(t, "sub-trash-evil", "trashevil@example.com", "Evil")
+	otherCookie, otherCSRF := authCookieWithCSRF(other, "Evil")
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/restore", id), strings.NewReader("_csrf="+otherCSRF))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(otherCookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("restore by non-owner: expected 404, got %d", rec.Code)
+	}
+}
+
+func TestStaticAssetsAndErrorPage(t *testing.T) {
+	mux := newMux()
+
+	// favicon + robots are public
+	req := httptest.NewRequest(http.MethodGet, "/favicon.svg", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "image/svg+xml") {
+		t.Errorf("favicon: expected svg, got %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	req = httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Disallow: /scripts") {
+		t.Errorf("robots.txt wrong: %d %q", rec.Code, rec.Body.String())
+	}
+
+	// Errors are branded pages with the right status code
+	req = httptest.NewRequest(http.MethodGet, "/share/nonexistent-token", nil)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "Back to ScriptWriter") {
+		t.Errorf("branded 404: expected 404 with page, got %d", rec.Code)
+	}
+
+	// Login page carries the favicon + og tags
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "favicon.svg") || !strings.Contains(rec.Body.String(), "og:title") {
+		t.Errorf("login page missing favicon/og tags")
+	}
+}
+
 func TestSlugify(t *testing.T) {
 	cases := map[string]string{
 		"My Movie":         "my-movie",

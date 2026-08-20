@@ -90,6 +90,8 @@ go vet ./...
 |--------|------|---------|------|
 | GET | `/` | `handleHome` | public → login page or redirect to `/scripts` |
 | GET | `/healthz` | `handleHealth` | public (DB ping) |
+| GET | `/favicon.svg` | `handleFavicon` | public (inline SVG, cached) |
+| GET | `/robots.txt` | `handleRobots` | public |
 | GET | `/login` | `handleLogin` | public |
 | GET | `/auth/callback` | `handleCallback` | public (state-checked) |
 | GET | `/logout` | `handleLogout` | public |
@@ -108,6 +110,9 @@ go vet ./...
 | GET | `/scripts/{id}/export/html` | `handleExportHTML` | required + owner (self-contained HTML) |
 | GET | `/scripts/export-all` | `handleExportAll` | required (zip of all scripts) |
 | GET | `/scripts/export-account` | `handleExportAccount` | required (full JSON export: profile + scripts + versions) |
+| GET | `/scripts/trash` | `handleTrashList` | required (soft-deleted scripts) |
+| POST | `/scripts/{id}/restore` | `handleRestoreFromTrash` | required + owner + CSRF |
+| POST | `/scripts/{id}/purge` | `handlePurgeScript` | required + owner + CSRF (irreversible) |
 | POST | `/scripts/{id}/share` | `handleShareCreate` | required + owner + CSRF |
 | POST | `/scripts/{id}/share/revoke` | `handleShareRevoke` | required + owner + CSRF |
 | GET | `/scripts/{id}/history` | `handleHistory` | required + owner (version list) |
@@ -146,7 +151,7 @@ script's owner → 404.
 users(id INTEGER PK, google_sub TEXT UNIQUE, email TEXT, name TEXT, created_at TEXT);
 scripts(id INTEGER PK, user_id INTEGER REFERENCES users(id), title TEXT,
         logline TEXT DEFAULT '', byline TEXT DEFAULT '', contact TEXT DEFAULT '',
-        word_goal INTEGER DEFAULT 0, share_token TEXT,
+        word_goal INTEGER DEFAULT 0, share_token TEXT, deleted_at TEXT,
         content TEXT, created_at TEXT, updated_at TEXT);
 -- index: scripts(user_id, updated_at DESC); partial: scripts(share_token) where not empty
 
@@ -221,6 +226,16 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
     `/scripts/export-account` dumps profile + all scripts + version history
     as one JSON attachment — the same promise as Vow #9, at the whole-
     account level.
+8h. **Delete is recoverable; purge is the only irreversible act.**
+    `scripts.deleted_at` implements soft delete: deleted scripts leave the
+    active list, workspace, and share lookups immediately, but stay in the
+    trash with their version history until the writer explicitly purges
+    them. Deleting also clears the share token so a public link can't
+    outlive a hidden script.
+8i. **Errors are branded pages with real status codes.** `renderError`
+    writes a themed 404/500 page (`errorTmpl`) and calls `WriteHeader` — a
+    bare `http.Error` would return 200 and break both monitoring and the
+    ownership tests.
 9. **Ads behind an env flag.** `ADSENSE_CLIENT` set → real AdSense auto-ad
    tags in every slot; unset → the "your ad here" placeholder. The user
    supplies real ad unit ids.
@@ -239,6 +254,9 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
   encode them; the .txt export is the canonical copy).
 - The share and save rate limiters are in-memory, so they are per-instance;
   a multi-replica deploy would need a shared limiter (Phase 3 item).
+- The stats scene/character detection is heuristic (mirrors the export
+  classifier) — a line that looks like an all-caps cue will be counted as a
+  character even if the writer intended action text.
 - This project is now its own git repository (the surrounding Desktop
   folder ignores it); the remote has not been added/pushed — that needs the
   user's GitHub account.

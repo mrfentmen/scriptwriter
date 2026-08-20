@@ -116,6 +116,13 @@ and export to .txt to continue in a text file."
       pre-paint script, and auto → dark → light toggle buttons on the
       workspace and list (OS dark stays the default).
 
+9d. **Trash, stats depth, and site polish — DONE.** Delete is now
+    recoverable: scripts go to a trash page (with version history) and only
+    leave forever on an explicit, double-confirmed purge. The Stats panel
+    reports per-character spoken words and jumps the cursor to a clicked
+    scene. A Sample button loads a starter screenplay; the site gained a
+    favicon, OpenGraph previews on share links, robots.txt, branded
+    error pages, and an actionable "session expired" message.
 9c. **Reading, exporting, and hardening extras — DONE.** The export
     family is complete: HTML (self-contained, print-friendly), FDX, PDF
     with a title page, .txt, Fountain, and a whole-library .zip — plus a

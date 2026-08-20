@@ -104,11 +104,12 @@ func openStore(path string) (*Store, error) {
 			byline      TEXT    NOT NULL DEFAULT '',
 			contact     TEXT    NOT NULL DEFAULT '',
 			word_goal   INTEGER NOT NULL DEFAULT 0,
-			share_token TEXT,
-			content     TEXT    NOT NULL DEFAULT '',
-			created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
-			updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
-		);
+		share_token TEXT,
+		deleted_at  TEXT,
+		content     TEXT    NOT NULL DEFAULT '',
+		created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+		updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+	);
 		CREATE INDEX IF NOT EXISTS idx_scripts_user ON scripts(user_id, updated_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_scripts_share ON scripts(share_token) WHERE share_token IS NOT NULL AND share_token != '';
 		CREATE TABLE IF NOT EXISTS oauth_state (
@@ -136,6 +137,7 @@ func openStore(path string) (*Store, error) {
 		"contact":     `contact TEXT NOT NULL DEFAULT ''`,
 		"word_goal":   `word_goal INTEGER NOT NULL DEFAULT 0`,
 		"share_token": `share_token TEXT`,
+		"deleted_at":  `deleted_at TEXT`,
 	}
 	have := map[string]bool{}
 	rows, err := db.Query(`PRAGMA table_info(scripts)`)
@@ -249,7 +251,7 @@ func scanScript(sc *Script, created, updated string, err error) (*Script, error)
 func (s *Store) ListScripts(userID int64) ([]Script, error) {
 	rows, err := s.db.Query(
 		`SELECT `+scriptCols+`
-		 FROM scripts WHERE user_id = ? ORDER BY updated_at DESC`,
+		 FROM scripts WHERE user_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC`,
 		userID,
 	)
 	if err != nil {
@@ -279,7 +281,7 @@ func (s *Store) GetScript(userID, scriptID int64) (*Script, error) {
 	var created, updated string
 	var shareToken sql.NullString
 	err := s.db.QueryRow(
-		`SELECT `+scriptCols+` FROM scripts WHERE id = ? AND user_id = ?`,
+		`SELECT `+scriptCols+` FROM scripts WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
 		scriptID, userID,
 	).Scan(&sc.ID, &sc.UserID, &sc.Title, &sc.Logline, &sc.Byline, &sc.Contact, &sc.WordGoal, &shareToken, &sc.Content, &created, &updated)
 	sc.ShareToken = shareToken.String
@@ -293,7 +295,7 @@ func (s *Store) GetScriptByShareToken(token string) (*Script, error) {
 	var created, updated string
 	var shareToken sql.NullString
 	err := s.db.QueryRow(
-		`SELECT `+scriptCols+` FROM scripts WHERE share_token = ? AND share_token != ''`,
+		`SELECT `+scriptCols+` FROM scripts WHERE share_token = ? AND share_token != '' AND deleted_at IS NULL`,
 		token,
 	).Scan(&sc.ID, &sc.UserID, &sc.Title, &sc.Logline, &sc.Byline, &sc.Contact, &sc.WordGoal, &shareToken, &sc.Content, &created, &updated)
 	sc.ShareToken = shareToken.String
@@ -450,14 +452,71 @@ func (s *Store) DuplicateScript(userID, scriptID int64) (int64, error) {
 	return id, nil
 }
 
-// DeleteScript removes a script only if it belongs to the user.
+// DeleteScript soft-deletes a script the user owns: it is marked deleted_at
+// and disappears from the active list, but stays recoverable from the trash
+// (Vow #1 — nothing is ever truly lost until the writer purges it).
 func (s *Store) DeleteScript(userID, scriptID int64) error {
 	_, err := s.db.Exec(
-		`DELETE FROM scripts WHERE id = ? AND user_id = ?`,
+		`UPDATE scripts SET deleted_at = datetime('now') WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
 		scriptID, userID,
 	)
 	if err != nil {
 		return fmt.Errorf("delete script: %w", err)
+	}
+	return nil
+}
+
+// ListTrash returns the user's soft-deleted scripts, newest first.
+func (s *Store) ListTrash(userID int64) ([]Script, error) {
+	rows, err := s.db.Query(
+		`SELECT `+scriptCols+`
+		 FROM scripts WHERE user_id = ? AND deleted_at IS NOT NULL
+		 ORDER BY deleted_at DESC`,
+		userID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list trash: %w", err)
+	}
+	defer rows.Close()
+
+	scripts := []Script{}
+	for rows.Next() {
+		var sc Script
+		var created, updated string
+		var shareToken sql.NullString
+		if err := rows.Scan(&sc.ID, &sc.UserID, &sc.Title, &sc.Logline, &sc.Byline, &sc.Contact, &sc.WordGoal, &shareToken, &sc.Content, &created, &updated); err != nil {
+			return nil, fmt.Errorf("scan trash: %w", err)
+		}
+		sc.ShareToken = shareToken.String
+		sc.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", created)
+		sc.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updated)
+		scripts = append(scripts, sc)
+	}
+	return scripts, rows.Err()
+}
+
+// RestoreScript un-deletes a trashed script the user owns. Rows affected 0
+// means not found/not owned/not in trash.
+func (s *Store) RestoreScript(userID, scriptID int64) (int64, error) {
+	res, err := s.db.Exec(
+		`UPDATE scripts SET deleted_at = NULL WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL`,
+		scriptID, userID,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("restore script: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+// PurgeScript permanently removes a trashed script the user owns. This is
+// the one irreversible action in the app — it exists only for the writer's
+// explicit "delete forever".
+func (s *Store) PurgeScript(userID, scriptID int64) error {
+	if _, err := s.db.Exec(
+		`DELETE FROM scripts WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL`,
+		scriptID, userID,
+	); err != nil {
+		return fmt.Errorf("purge script: %w", err)
 	}
 	return nil
 }

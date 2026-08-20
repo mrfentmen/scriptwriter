@@ -29,16 +29,20 @@ amendment, not a routine change.
 
 ## Article II — The data model
 
-Three tables. That is the entire schema, by design.
+Four tables. That is the entire schema, by design.
 
 - `users(id, google_sub UNIQUE, email, name, created_at)` — one row per
   Google account. `google_sub` is the stable identity; email and name are
   refreshed on every login.
-- `scripts(id, user_id FK, title, content, created_at, updated_at)` — one
-  row per screenplay. `content` is the raw text, always, unformatted.
+- `scripts(id, user_id FK, title, logline, byline, contact, word_goal,
+  share_token, deleted_at, content, created_at, updated_at)` — one row per
+  screenplay. `content` is the raw text, always, unformatted. `deleted_at`
+  is the soft-delete marker; non-NULL rows are the trash.
 - `oauth_state(state PK, created_at)` — one row per in-flight Google login.
   Short-lived (15-minute TTL, purged opportunistically); its only job is to
   make the login callback verifiable across restarts and instances.
+- `script_versions(id, script_id FK CASCADE, title, content, created_at)` —
+  autosave snapshots, capped at `maxVersionsPerScript`; the undo history.
 
 Rules:
 
@@ -120,8 +124,12 @@ routing. The canonical table:
 | POST   | `/scripts/{id}/share/revoke`     | `handleShareRevoke`     |
 | GET    | `/scripts/{id}/history`          | `handleHistory`         |
 | POST   | `/scripts/{id}/restore/{version}`| `handleRestore`         |
+| GET    | `/scripts/trash`                 | `handleTrashList`       |
+| POST   | `/scripts/{id}/restore`          | `handleRestoreFromTrash`|
+| POST   | `/scripts/{id}/purge`            | `handlePurgeScript`     |
 | GET    | `/share/{token}`                 | `limitShare(handleSharePage)` |
 | GET    | `/share/{token}/download`        | `limitShare(handleShareDownload)` |
+| GET    | `/favicon.svg`, `/robots.txt`    | `handleFavicon` / `handleRobots` |
 
 Rules:
 

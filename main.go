@@ -114,11 +114,20 @@ type PageData struct {
 	AdSlot template.HTML
 }
 
+// TrashData is the model for the trash page (soft-deleted scripts).
+type TrashData struct {
+	UserName  string
+	CSRFToken string
+	Scripts   []Script
+	AdSlot    template.HTML
+}
+
 var workspaceHTML = `<!doctype html>
 <html lang="en">
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 	<title>ScriptWriter | {{.Script.Title}}</title>
 	<style>
 		:root {
@@ -203,6 +212,7 @@ var workspaceHTML = `<!doctype html>
 		<input type="text" id="script-title" class="title-input" value="{{.Script.Title}}" placeholder="Untitled Script">
 		<input type="text" id="script-logline" class="logline-input" value="{{.Script.Logline}}" placeholder="Logline (one sentence pitch)">
 		<button type="button" class="btn" id="import-btn">Import</button>
+		<button type="button" class="btn" id="sample-btn" title="Load a starter screenplay">Sample</button>
 		<input type="file" id="file-input" accept=".txt,.fountain,text/plain" hidden>
 		<label class="btn view-toggle"><input type="checkbox" id="format-toggle"> Formatted view</label>
 		<button type="button" class="btn" id="share-btn">Share</button>
@@ -237,6 +247,7 @@ var workspaceHTML = `<!doctype html>
 	<div class="ad-interstitial" id="ad-interstitial">{{index .AdSlots "ad-interstitial"}}</div>
 	<div class="footer"><span id="word-count" class="word-count"></span><span id="goal-area" style="display:none"> &middot; <span class="goal-bar"><span class="fill" id="goal-fill"></span></span> <span id="goal-label"></span></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
 	<script>
+		var SAMPLE_SCREENPLAY = "FADE IN:\n\nINT. COFFEE SHOP - DAY\n\nA quiet corner table. Morning light through the window.\n\nJULIA (20s)\nLattes have gotten expensive.\n\nSAM (20s)\nEverything has.\n\nJulia slides a notebook across the table. SAM picks it up.\n\nSAM\nIs this the whole script?\n\nJULIA\nIt's a start.\n\nEXT. COFFEE SHOP - CONTINUOUS\n\nThe street is waking up. Julia drains her cup and stands.\n\nJULIA\nFinish it with me.\n\nFADE OUT.";
 		(function () {
 			var editor = document.getElementById('script-editor');
 			var titleInput = document.getElementById('script-title');
@@ -331,7 +342,7 @@ var workspaceHTML = `<!doctype html>
 						statusEl.textContent = 'Saved ✓';
 					} else if (res.d && res.d.status === 'csrf') {
 						storeLocal(content, Date.now(), meta);
-						statusEl.textContent = 'Session expired — reload to continue';
+						statusEl.innerHTML = 'Session expired — <a href="/">sign in again</a>';
 					} else {
 						storeLocal(content, Date.now(), meta); // keep pending
 						statusEl.textContent = 'Save failed';
@@ -504,6 +515,8 @@ var workspaceHTML = `<!doctype html>
 				var scenes = [];
 				var chars = {};
 				var currentScene = null;
+				var lineOffset = 0; // 1-based line number of the current scene heading
+				var lastCue = null;
 				for (var i = 0; i < lines.length; i++) {
 					var t = lines[i].trim();
 					if (!t) { continue; }
@@ -512,8 +525,9 @@ var workspaceHTML = `<!doctype html>
 						if (lines[j].trim()) { next = lines[j].trim(); break; }
 					}
 					if (headingRe.test(t)) {
-						currentScene = { heading: t.toUpperCase(), words: 0 };
+						currentScene = { heading: t.toUpperCase(), words: 0, line: i + 1 };
 						scenes.push(currentScene);
+						lastCue = null;
 						continue;
 					}
 					if (transitionRe.test(t)) { continue; }
@@ -521,28 +535,34 @@ var workspaceHTML = `<!doctype html>
 						currentScene.words += t.split(/\s+/).length;
 					}
 					if (looksLikeCue(t, next)) {
-						chars[t.toUpperCase()] = (chars[t.toUpperCase()] || 0) + 1;
+						var upper = t.toUpperCase();
+						if (!chars[upper]) chars[upper] = { cues: 0, words: 0 };
+						chars[upper].cues++;
+						lastCue = upper;
+					} else if (lastCue && !parenRe.test(t)) {
+						// Dialogue after a cue counts toward that character's words.
+						chars[lastCue].words += t.split(/\s+/).length;
 					}
 				}
-				var charList = Object.keys(chars).sort();
-				return { scenes: scenes, chars: charList, cueCounts: chars };
+				return { scenes: scenes, chars: chars };
 			}
 			statsBtn.addEventListener('click', function () {
 				var s = buildStats(editor.value);
+				var charNames = Object.keys(s.chars).sort();
 				var html = '';
 				html += '<h3>Script Stats</h3>';
-				html += '<p>' + s.scenes.length + ' scenes &middot; ' + s.chars.length + ' characters</p>';
+				html += '<p>' + s.scenes.length + ' scenes &middot; ' + charNames.length + ' characters</p>';
 				if (s.scenes.length) {
-					html += '<h4>Scenes</h4><ul>' + s.scenes.map(function (sc) {
-						return '<li>' + escHtml(sc.heading) + ' <em>(' + sc.words + ' words)</em></li>';
+					html += '<h4>Scenes</h4><ul>' + s.scenes.map(function (sc, idx) {
+						return '<li><a href="#" data-scene="' + idx + '">' + escHtml(sc.heading) + '</a> <em>(' + sc.words + ' words)</em></li>';
 					}).join('') + '</ul>';
 				}
-				if (s.chars.length) {
-					html += '<h4>Characters</h4><ul>' + s.chars.map(function (c) {
-						return '<li>' + escHtml(c) + ' <em>(' + s.cueCounts[c] + ' cues)</em></li>';
+				if (charNames.length) {
+					html += '<h4>Characters</h4><ul>' + charNames.map(function (c) {
+						return '<li>' + escHtml(c) + ' <em>(' + s.chars[c].cues + ' cues &middot; ' + s.chars[c].words + ' spoken words)</em></li>';
 					}).join('') + '</ul>';
 				}
-				if (!s.scenes.length && !s.chars.length) {
+				if (!s.scenes.length && !charNames.length) {
 					html += '<p>No scenes or characters detected yet. Write a scene heading like INT. HOUSE - DAY.</p>';
 				}
 				var panel = document.createElement('div');
@@ -551,6 +571,19 @@ var workspaceHTML = `<!doctype html>
 					'<p><button type="button" class="btn" id="stats-close">Close</button></p></div>';
 				document.body.appendChild(panel);
 				panel.querySelector('#stats-close').addEventListener('click', function () { panel.remove(); });
+				// Clicking a scene jumps the editor cursor to that scene's line.
+				panel.querySelectorAll('a[data-scene]').forEach(function (a) {
+					a.addEventListener('click', function (e) {
+						e.preventDefault();
+						var scene = s.scenes[Number(a.getAttribute('data-scene'))];
+						var pos = 0;
+						var lines = editor.value.split('\n');
+						for (var k = 0; k < scene.line - 1; k++) { pos += lines[k].length + 1; }
+						editor.focus();
+						editor.setSelectionRange(pos, pos);
+						panel.remove();
+					});
+				});
 			});
 
 			// --- autosave history (restore any saved version) ---
@@ -682,6 +715,15 @@ var workspaceHTML = `<!doctype html>
 				e.target.value = '';
 			});
 
+			// Load a starter screenplay so a new writer can see how the
+			// formatting looks before typing their own first draft.
+			document.getElementById('sample-btn').addEventListener('click', function () {
+				if (editor.value.trim() && !window.confirm('Replace the current text with a sample screenplay?')) return;
+				editor.value = SAMPLE_SCREENPLAY;
+				storeLocal(editor.value, Date.now(), currentMeta());
+				saveNow();
+			});
+
 			function downloadBlob(text, name) {
 				var blob = new Blob([text], {type: 'text/plain'});
 				var url = URL.createObjectURL(blob);
@@ -740,6 +782,7 @@ var scriptsListHTML = `<!doctype html>
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 	<title>ScriptWriter | My Scripts</title>
 	<style>
 		:root {
@@ -806,6 +849,7 @@ var scriptsListHTML = `<!doctype html>
 		<a href="/scripts/new" class="btn btn-primary" id="new-script-link">+ New Script</a>
 		{{if .Scripts}}<a href="/scripts/export-all" class="btn">Export all (.zip)</a>{{end}}
 		<a href="/scripts/export-account" class="btn">Export my data (.json)</a>
+		<a href="/scripts/trash" class="btn">Trash</a>
 		{{if .Scripts}}
 		<label class="sort-label" for="sort-select">Sort:</label>
 		<select id="sort-select" class="search-input" style="width:auto;margin-bottom:0;padding:0.35rem 0.6rem;">
@@ -902,11 +946,118 @@ var scriptsListHTML = `<!doctype html>
 </body>
 </html>`
 
+var trashHTML = `<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+	<title>ScriptWriter | Trash</title>
+	<style>
+		:root {
+			--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666;
+			--btn-bg: #f0f0f0; --btn-hover: #e0e0e0; --accent: #4285f4;
+			--ok-bg: #e8f5e9; --ok-text: #1b5e20; --danger-bg: #fdecea; --danger-text: #b71c1c;
+			--input-bg: #fff; --row-border: #eee;
+		}
+		html.dark {
+			--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+			--btn-bg: #2a2a2a; --btn-hover: #3a3a3a; --accent: #7cb3ff;
+			--ok-bg: #1b3a20; --ok-text: #8ce99a; --danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+			--input-bg: #252525; --row-border: #2a2a2a;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not(.light) {
+				--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+				--btn-bg: #2a2a2a; --btn-hover: #3a3a3a; --accent: #7cb3ff;
+				--ok-bg: #1b3a20; --ok-text: #8ce99a; --danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+				--input-bg: #252525; --row-border: #2a2a2a;
+			}
+		}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: var(--bg); color: var(--text);}
+		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border);}
+		.header h1 {margin: 0; font-size: 1.5rem;}
+		.user-info {color: var(--muted); font-size: 0.9rem;}
+		.btn {display: inline-block; padding: 0.4rem 0.8rem; font-size: 0.85rem; cursor: pointer; border: none; border-radius: 4px; background: var(--btn-bg); color: var(--text); font-family: inherit; text-decoration: none;}
+		.btn:hover {background: var(--btn-hover);}
+		.btn-danger {background: var(--danger-bg); color: var(--danger-text);}
+		table {width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: 4px;}
+		th, td {text-align: left; padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--row-border); font-size: 0.9rem;}
+		th {background: var(--input-bg); color: var(--muted); font-weight: 600;}
+		tr:last-child td {border-bottom: none;}
+		.empty {padding: 2rem; text-align: center; color: var(--muted); background: var(--card); border: 1px solid var(--border); border-radius: 4px;}
+		.ad-banner {margin: 0 0 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
+		.ad-banner a {color: var(--accent);}
+		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--muted);}
+		.footer a {color: var(--accent); text-decoration: none;}
+		.note {color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem;}
+	</style>
+	<script>
+		(function () {
+			try {
+				var theme = localStorage.getItem('sw:theme') || 'auto';
+				if (theme === 'dark') document.documentElement.classList.add('dark');
+				if (theme === 'light') document.documentElement.classList.add('light');
+			} catch (e) {}
+		})();
+	</script>
+</head>
+<body>
+	<div class="header">
+		<h1>Trash</h1>
+		<div class="user-info">{{.UserName}}</div>
+		<a href="/scripts" class="btn">My Scripts</a>
+	</div>
+	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
+	<p class="note">Deleted scripts stay here until you restore them or delete them permanently. Version history is preserved.</p>
+	{{if .Scripts}}
+	<table>
+		<thead><tr><th>Title</th><th>Deleted</th><th>Actions</th></tr></thead>
+		<tbody>
+		{{range .Scripts}}
+			<tr>
+				<td>{{.Title}}</td>
+				<td>{{.UpdatedAt.Format "Jan 02, 2006 15:04"}}</td>
+				<td>
+					<form method="POST" action="/scripts/{{.ID}}/restore" style="display:inline">
+						<input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+						<button type="submit" class="btn">Restore</button>
+					</form>
+					<form method="POST" action="/scripts/{{.ID}}/purge" style="display:inline" data-confirm="Permanently delete '{{.Title}}'? This cannot be undone — version history goes too.">
+						<input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+						<button type="submit" class="btn btn-danger">Delete forever</button>
+					</form>
+				</td>
+			</tr>
+		{{end}}
+		</tbody>
+	</table>
+	{{else}}
+	<div class="empty">Trash is empty. Deleted scripts will appear here.</div>
+	{{end}}
+	<div class="footer"><a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
+	<script>
+		document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+			form.addEventListener('submit', function (e) {
+				if (!window.confirm(form.getAttribute('data-confirm'))) {
+					e.preventDefault();
+				}
+			});
+		});
+	</script>
+</body>
+</html>`
+
 var loginHTML = `<!doctype html>
 <html lang="en">
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+	<meta property="og:site_name" content="ScriptWriter">
+	<meta property="og:title" content="ScriptWriter — write movie scripts, export as formatted .txt">
+	<meta property="og:description" content="Free screenplay editor with Google sign-in, offline editing, and lossless .txt export.">
+	<meta property="og:type" content="website">
 	<title>ScriptWriter | Login</title>
 	<style>
 		:root {
@@ -967,6 +1118,7 @@ var (
 	workspaceTmpl = template.Must(template.New("workspace").Parse(workspaceHTML))
 	listTmpl      = template.Must(template.New("list").Parse(scriptsListHTML))
 	loginTmpl     = template.Must(template.New("login").Parse(loginHTML))
+	trashTmpl     = template.Must(template.New("trash").Parse(trashHTML))
 )
 
 func renderLogin(w http.ResponseWriter) {
@@ -974,9 +1126,54 @@ func renderLogin(w http.ResponseWriter) {
 	loginTmpl.Execute(w, PageData{AdSlot: adSlotHTML})
 }
 
+// renderError writes a small branded error page instead of a bare text blob,
+// so a 404/500 keeps the site's look and always offers a way back. The
+// message is escaped by html/template's auto-escaping when executed.
 func renderError(w http.ResponseWriter, status int, msg string) {
-	http.Error(w, msg, status)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	title := http.StatusText(status)
+	if title == "" {
+		title = "Error"
+	}
+	w.WriteHeader(status)
+	errorTmpl.Execute(w, errorData{Status: status, Title: title, Message: msg})
 }
+
+// errorData is the model for the branded error page.
+type errorData struct {
+	Status  int
+	Title   string
+	Message string
+}
+
+var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+	<title>{{.Status}} — {{.Title}} | ScriptWriter</title>
+	<style>
+		:root {--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666; --accent: #4285f4;}
+		html.dark {--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa; --accent: #7cb3ff;}
+		@media (prefers-color-scheme: dark) {:root:not(.light) {--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa; --accent: #7cb3ff;}}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 3rem 1rem; background: var(--bg); color: var(--text); display: flex; align-items: center; justify-content: center; min-height: 60vh;}
+		.box {max-width: 480px; width: 100%; text-align: center;}
+		.code {font-size: 3rem; font-weight: bold; color: var(--accent); margin: 0;}
+		h1 {font-size: 1.2rem; margin: 0.25rem 0 0.5rem;}
+		p {color: var(--muted); margin: 0 0 1.5rem;}
+		a {display: inline-block; padding: 0.5rem 1.2rem; border-radius: 4px; background: var(--accent); color: #fff; text-decoration: none;}
+	</style>
+</head>
+<body>
+	<div class="box">
+		<p class="code">{{.Status}}</p>
+		<h1>{{.Title}}</h1>
+		<p>{{.Message}}</p>
+		<a href="/">Back to ScriptWriter</a>
+	</div>
+</body>
+</html>`))
 
 func generateOAuthState() string {
 	b := make([]byte, 16)
@@ -1368,7 +1565,82 @@ func handleDeleteScript(w http.ResponseWriter, r *http.Request) {
 		renderError(w, http.StatusInternalServerError, "Failed to delete: "+err.Error())
 		return
 	}
+	// Soft delete: the script is recoverable from the trash. Clear any share
+	// token so a public link can't outlive the (hidden) script.
+	_, _ = store.SetShareToken(s.UserID, id, "")
 	http.Redirect(w, r, "/scripts", http.StatusFound)
+}
+
+// handleTrashList renders the soft-deleted scripts with restore / permanent
+// delete actions.
+func handleTrashList(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	trashed, err := store.ListTrash(s.UserID)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load trash: "+err.Error())
+		return
+	}
+	data := TrashData{
+		UserName:  s.UserName,
+		CSRFToken: s.CSRFToken,
+		Scripts:   trashed,
+		AdSlot:    adSlotHTML,
+	}
+	w.Header().Set("Content-Type", "text/html")
+	trashTmpl.Execute(w, data)
+}
+
+// handleRestoreFromTrash un-deletes a script back to the active list.
+func handleRestoreFromTrash(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		renderError(w, http.StatusForbidden, "Invalid CSRF token")
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	n, err := store.RestoreScript(s.UserID, id)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to restore: "+err.Error())
+		return
+	}
+	if n == 0 {
+		renderError(w, http.StatusNotFound, "Script not found in trash")
+		return
+	}
+	http.Redirect(w, r, "/scripts/trash", http.StatusFound)
+}
+
+// handlePurgeScript permanently deletes a trashed script. This is the one
+// irreversible action in the app — double confirmation happens client-side.
+func handlePurgeScript(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		renderError(w, http.StatusForbidden, "Invalid CSRF token")
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	if err := store.PurgeScript(s.UserID, id); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to purge: "+err.Error())
+		return
+	}
+	http.Redirect(w, r, "/scripts/trash", http.StatusFound)
 }
 
 func handleDuplicateScript(w http.ResponseWriter, r *http.Request) {
@@ -1746,12 +2018,20 @@ func handleSharePage(w http.ResponseWriter, r *http.Request) {
 		renderError(w, http.StatusNotFound, "Not found — this link may have been revoked")
 		return
 	}
+	metaDesc := script.Logline
+	if metaDesc == "" {
+		metaDesc = snippetOf(script.Content, 140)
+	}
+	if metaDesc == "" {
+		metaDesc = "A screenplay shared on ScriptWriter."
+	}
 	data := ShareData{
-		Title:       script.Title,
-		Byline:      script.Byline,
-		Logline:     script.Logline,
-		Formatted:   formatForTxt(script.Content),
-		DownloadURL: "/share/" + token + "/download",
+		Title:           script.Title,
+		Byline:          script.Byline,
+		Logline:         script.Logline,
+		Formatted:       formatForTxt(script.Content),
+		DownloadURL:     "/share/" + token + "/download",
+		MetaDescription: metaDesc,
 	}
 	w.Header().Set("Content-Type", "text/html")
 	sharePageTmpl.Execute(w, data)
@@ -1926,6 +2206,24 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
+// handleRobots tells crawlers what is indexable. The public share pages are
+// indexable (that is the point of sharing); everything behind a session is
+// not reachable by crawlers anyway, so the file is minimal and honest.
+func handleRobots(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write([]byte("User-agent: *\nDisallow: /scripts\nDisallow: /auth\n\nSitemap: /\n"))
+}
+
+// handleFavicon serves a tiny inline SVG (a film clapperboard) so the browser
+// tab and share links have an icon. Inline SVG is dependency-free and works
+// in every modern browser.
+func handleFavicon(w http.ResponseWriter, r *http.Request) {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#4285f4"/><rect x="10" y="20" width="44" height="26" rx="2" fill="#fff"/><rect x="10" y="20" width="44" height="9" rx="2" fill="#1b5e20"/><path d="M14 23l8 2M22 23l-3 7M30 23l-3 7M38 23l-3 7M46 23l-3 7" stroke="#fff" stroke-width="2"/><text x="32" y="43" font-family="monospace" font-size="12" fill="#333" text-anchor="middle" font-weight="bold">SW</text></svg>`
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Write([]byte(svg))
+}
+
 // handleHealth reports readiness: the process is up and the database answers
 // a ping. Load balancers and uptime checks use this.
 func handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -1948,6 +2246,7 @@ var legalPageTmpl = template.Must(template.New("legal").Parse(`<!doctype html>
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 	<title>ScriptWriter | {{.Title}}</title>
 	<style>
 		:root {
@@ -2041,11 +2340,12 @@ func handleLegal(page string) http.HandlerFunc {
 
 // ShareData is the model for the public read-only share page.
 type ShareData struct {
-	Title      string
-	Byline     string
-	Logline    string
-	Formatted  string
-	DownloadURL string
+	Title          string
+	Byline         string
+	Logline        string
+	Formatted      string
+	DownloadURL    string
+	MetaDescription string
 }
 
 var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
@@ -2053,6 +2353,11 @@ var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+	<meta property="og:site_name" content="ScriptWriter">
+	<meta property="og:title" content="{{.Title}} | ScriptWriter">
+	<meta property="og:description" content="{{.MetaDescription}}">
+	<meta property="og:type" content="website">
 	<title>{{.Title}} | ScriptWriter</title>
 	<style>
 		:root {
@@ -2157,6 +2462,8 @@ func newMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", handleHome)
 	mux.HandleFunc("GET /healthz", handleHealth)
+	mux.HandleFunc("GET /favicon.svg", handleFavicon)
+	mux.HandleFunc("GET /robots.txt", handleRobots)
 	mux.HandleFunc("GET /login", handleLogin)
 	mux.HandleFunc("GET /auth/callback", handleCallback)
 	mux.HandleFunc("GET /logout", handleLogout)
@@ -2175,6 +2482,9 @@ func newMux() http.Handler {
 	mux.HandleFunc("GET /scripts/{id}/export/html", handleExportHTML)
 	mux.HandleFunc("GET /scripts/export-all", handleExportAll)
 	mux.HandleFunc("GET /scripts/export-account", handleExportAccount)
+	mux.HandleFunc("GET /scripts/trash", handleTrashList)
+	mux.HandleFunc("POST /scripts/{id}/restore", handleRestoreFromTrash)
+	mux.HandleFunc("POST /scripts/{id}/purge", handlePurgeScript)
 	mux.HandleFunc("POST /scripts/{id}/share", handleShareCreate)
 	mux.HandleFunc("POST /scripts/{id}/share/revoke", handleShareRevoke)
 	mux.HandleFunc("GET /scripts/{id}/history", handleHistory)
