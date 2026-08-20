@@ -104,7 +104,7 @@ go vet ./...
 | POST | `/scripts/{id}/delete` | `handleDeleteScript` | required + owner + CSRF |
 | POST | `/scripts/{id}/duplicate` | `handleDuplicateScript` | required + owner + CSRF |
 | GET | `/scripts/{id}/download` | `handleDownloadScript` | required + owner |
-| GET | `/scripts/{id}/download/pdf` | `handleDownloadPDF` | required + owner |
+| GET | `/scripts/{id}/download/pdf` | `handleDownloadPDF` | required + owner (`?size=a4` for A4) |
 | GET | `/scripts/{id}/export/fountain` | `handleExportFountain` | required + owner |
 | GET | `/scripts/{id}/export/fdx` | `handleExportFDX` | required + owner (Final Draft XML) |
 | GET | `/scripts/{id}/export/html` | `handleExportHTML` | required + owner (self-contained HTML) |
@@ -130,7 +130,7 @@ script's owner → 404.
 | `main.go` | Routes, handlers, session signing, templates (workspace, list, login, legal, share), slog logging |
 | `db.go` | `Store` — SQLite schema and all persistence (users, scripts, oauth_state, script_versions) |
 | `format.go` | `formatForTxt` — lossless .txt layout; `formatForHTML` — self-contained HTML export |
-| `pdf.go` | Dependency-free Courier-12pt PDF writer + title page for `.pdf` export |
+| `pdf.go` | Dependency-free Courier-12pt PDF writer + title page; Letter + A4 sizes |
 | `fdx.go` | Final Draft XML exporter (`formatForFDX`) |
 | `ratelimit.go` | Per-user save limiter + per-IP share limiter (`clientIP`/`ipKey`/`limitShare`) |
 | `e2e_test.go` | The enforcement arm: lifecycle, ownership, losslessness, OAuth, CSRF, rate limit, health, legal, share, history, FDX, PDF title |
@@ -236,6 +236,16 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
     writes a themed 404/500 page (`errorTmpl`) and calls `WriteHeader` — a
     bare `http.Error` would return 200 and break both monitoring and the
     ownership tests.
+8j. **Text responses are gzip-encoded when the client asks.**
+    `withCompression` sets `Content-Encoding: gzip` + `Vary:
+    Accept-Encoding` and streams through a `gzipResponseWriter`; the
+    `statusRecorder`/logging middleware still sees the real status because
+    the writer's `WriteHeader` deletes the stale `Content-Length`. Binary
+    downloads are untouched.
+8k. **PDF is rendered at the requested page size.** Letter (612x792) is the
+    default; `?size=a4` selects A4 (595x842). Characters-per-line and
+    lines-per-page derive from the dimensions, so layout stays correct on
+    both.
 9. **Ads behind an env flag.** `ADSENSE_CLIENT` set → real AdSense auto-ad
    tags in every slot; unset → the "your ad here" placeholder. The user
    supplies real ad unit ids.

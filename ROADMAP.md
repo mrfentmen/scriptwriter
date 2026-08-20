@@ -134,6 +134,15 @@ and export to .txt to continue in a text file."
     history shows content snippets, and the backup script is proven by an
     automated test.
 
+9e. **Editing ergonomics + transport efficiency — DONE.** The editor gained
+    find &amp; replace (Cmd/Ctrl+F, match counting, replace-all), a synced
+    line-number gutter, a shortcuts help popup, immediate Cmd/Ctrl+S, and
+    a concurrent-edit banner that offers "keep my version" instead of
+    silently overwriting. FDX files now import back into the editor. Every
+    HTML/JSON response is gzip-encoded when the client accepts it, and PDFs
+    export in both Letter and A4 with correct layout per size. Mobile
+    layout wraps cleanly under 720px.
+
 ## Phase 3 — Monetization and scale
 
 10. **Ads — DONE (scaffolding).** Every slot renders a real AdSense auto-ad

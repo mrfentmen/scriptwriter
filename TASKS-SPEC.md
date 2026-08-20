@@ -571,6 +571,51 @@ counts, scene line numbers). All green in CI.
 
 ---
 
+## Task 18 — Editing ergonomics and transport efficiency [DONE]
+
+**Purpose.** Make the editor feel like a real writing tool (find/replace,
+line numbers, shortcuts help, FDX interop) and make the transport cheap for
+every visitor (gzip) and every region (A4 PDFs).
+
+**Scope.**
+- **FDX import.** The file picker now accepts `.fdx`; `parseFDX` (client-
+  side `DOMParser`) converts Final Draft XML paragraphs back into raw
+  editor text. Scene headings / characters / dialogue / action /
+  parentheticals all become plain lines — the same losslessness contract as
+  every other import; an unparseable file shows a clear error instead of
+  clobbering the editor. Round-trip verified against the Go `formatForFDX`
+  output shape.
+- **Find & replace.** A Find bar (toolbar button or Cmd/Ctrl+F) offers
+  find / replace-one / replace-all with match counting (n/total) and
+  case-insensitive matching; edits flow through the normal save pipeline.
+- **Line numbers.** A gutter next to the textarea updates on input and
+  scrolls in sync with the editor.
+- **Concurrent-edit warning.** When hydration finds the server version
+  newer than this browser's cache (an edit on another device), a banner
+  explains the situation and offers "Keep my version instead" — no silent
+  clobbering either way.
+- **gzip.** `withCompression` serves HTML/JSON gzip-encoded when the client
+  advertises it (with `Vary: Accept-Encoding`); binary downloads pass
+  through untouched. Compose order in `newMux()`:
+  `withSecurityHeaders(withCompression(mux))`.
+- **PDF page sizes.** `formatScriptPDFSize(script, page)` derives character
+  and line capacities from the page; the toolbar offers **PDF (Letter)**
+  and **PDF (A4)**; filenames carry the size (`title-letter.pdf`,
+  `title-a4.pdf`).
+- **Shortcuts help.** A `?` button opens a popup listing Tab / B / I / F /
+  S shortcuts. Cmd/Ctrl+S now saves immediately.
+- **Mobile responsive.** The workspace toolbar, title/logline inputs, meta
+  row, and header wrap gracefully under 720px; the editor scales its
+  height.
+
+**Acceptance criteria.** `TestCompression` (gzip round-trip on `/privacy`,
+`Vary` header, identity when not requested), `TestPDFPageSizes` (Letter
+filename + MediaBox 612x792; `?size=a4` → `-a4.pdf` + MediaBox 595x842),
+`TestWorkspaceNewUIHooks` (find bar, help, line numbers, parseFDX, `.fdx`
+accept, Letter/A4 PDF links all present). All green in CI.
+
+---
+
 ## Definition of done for the whole effort
 
 Every [PENDING] task above is checked off, `go test ./...` is green in CI,

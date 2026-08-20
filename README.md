@@ -8,7 +8,7 @@ one-click .txt export that is your durable, portable copy.
 - **Stack:** Go 1.25 single static binary, pure-Go SQLite (`modernc.org/sqlite`), no framework, no frontend build step.
 - **Auth:** Google OAuth. No password storage, no email verification flows to run.
 - **Storage:** Hybrid. Every keystroke is cached in the browser (`localStorage`) so editing works offline; a debounced save syncs to the server database when online. Server SQLite is free — a file on your host's disk.
-- **Export:** `.txt` (auto-formatted screenplay layout, lossless — no line is ever dropped), raw `.fountain`, **PDF** (Courier 12pt, 1" margins, dependency-free, with a title page), **FDX** (Final Draft XML), **HTML** (self-contained, print-friendly), **Export all** (every script as a formatted .txt in one `.zip`), and a full **account export** (`export-account`) that dumps your profile + scripts + version history as JSON — nothing is ever locked in.
+- **Export:** `.txt` (auto-formatted screenplay layout, lossless — no line is ever dropped), raw `.fountain`, **FDX** (Final Draft XML), **HTML** (self-contained, print-friendly), **PDF** (Courier 12pt, 1" margins, dependency-free, title page, **Letter or A4**), **Export all** (every script as a formatted .txt in one `.zip`), and a full **account export** (`export-account`) that dumps your profile + scripts + version history as JSON — nothing is ever locked in. FDX files also **import** back into the editor.
 - **Writer tools:** share read-only links (revocable), autosave version history with restore, a scene/character index (Stats), word-goal progress, keyboard shortcuts (Tab indent, Cmd/Ctrl+B/I bold/italic), client-side list sorting, and a manual dark-mode toggle on top of `prefers-color-scheme`.
 
 ## Quick start

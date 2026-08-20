@@ -16,14 +16,22 @@ import (
 // presentation format and, for non-Latin-1 characters, an approximation.
 
 const (
-	pdfPageW         = 612.0  // 8.5in
-	pdfPageH         = 792.0  // 11in
-	pdfMargin        = 72.0   // 1in
-	pdfLineH         = 12.0   // 12pt leading
-	pdfCharW         = 7.2    // Courier 12pt advance width (600/1000 em)
-	pdfCharsPerLine  = 65     // (612 - 144) / 7.2
-	pdfLinesPerPage  = 54     // (792 - 144) / 12
-	pdfFirstLineY    = 720.0  // 792 - 72
+	pdfMargin = 72.0 // 1in
+	pdfLineH  = 12.0 // 12pt leading
+	pdfCharW  = 7.2  // Courier 12pt advance width (600/1000 em)
+)
+
+// pdfPage is a physical page size. Letter is the US default (8.5x11in);
+// A4 is the ISO standard (210x297mm). Characters per line and lines per
+// page derive from the page dimensions, so either size lays out correctly.
+type pdfPage struct {
+	Name string
+	W, H float64
+}
+
+var (
+	pdfLetter = pdfPage{Name: "letter", W: 612.0, H: 792.0}
+	pdfA4     = pdfPage{Name: "a4", W: 595.28, H: 841.89}
 )
 
 // pdfEscape escapes PDF literal-string special characters.
@@ -63,10 +71,10 @@ func wrapLine(line string, width int) []string {
 }
 
 // contentStream renders one page's lines as a PDF content stream.
-func contentStream(lines []string) string {
+func contentStream(lines []string, firstLineY float64) string {
 	var b strings.Builder
 	b.WriteString("BT\n/F1 12 Tf\n")
-	fmt.Fprintf(&b, "%.1f %.1f Td\n", pdfMargin, pdfFirstLineY)
+	fmt.Fprintf(&b, "%.1f %.1f Td\n", pdfMargin, firstLineY)
 	for i, ln := range lines {
 		if i > 0 {
 			b.WriteString("0 -12 Td\n")
@@ -86,14 +94,14 @@ func center(line string, width int) string {
 	return strings.Repeat(" ", (width-len(line))/2) + line
 }
 
-// chunk splits a block into pages of at most pdfLinesPerPage lines.
-func chunk(block []string) [][]string {
+// chunk splits a block into pages of at most linesPerPage lines.
+func chunk(block []string, linesPerPage int) [][]string {
 	var pages [][]string
 	if len(block) == 0 {
 		return [][]string{{}}
 	}
-	for i := 0; i < len(block); i += pdfLinesPerPage {
-		end := i + pdfLinesPerPage
+	for i := 0; i < len(block); i += linesPerPage {
+		end := i + linesPerPage
 		if end > len(block) {
 			end = len(block)
 		}
@@ -102,31 +110,41 @@ func chunk(block []string) [][]string {
 	return pages
 }
 
-// formatScriptPDF renders a script as a multi-page PDF. When the script has
-// any title-page metadata (title, byline, contact, logline), a centered
-// title page is emitted first and the script starts on a fresh page.
-// Otherwise the title leads page one. Content is the same formatted layout
-// as the .txt export.
+// formatScriptPDF renders a script as a multi-page PDF on Letter (8.5x11in),
+// the US screenplay default.
 func formatScriptPDF(script *Script) []byte {
+	return formatScriptPDFSize(script, pdfLetter)
+}
+
+// formatScriptPDFSize renders a script as a multi-page PDF at the given page
+// size. When the script has any title-page metadata (title, byline, contact,
+// logline), a centered title page is emitted first and the script starts on a
+// fresh page. Otherwise the title leads page one. Content is the same
+// formatted layout as the .txt export, re-wrapped to the page width.
+func formatScriptPDFSize(script *Script, page pdfPage) []byte {
 	title := strings.ToUpper(strings.TrimSpace(script.Title))
 	byline := strings.TrimSpace(script.Byline)
 	contact := strings.TrimSpace(script.Contact)
 	logline := strings.TrimSpace(script.Logline)
 
+	charsPerLine := int((page.W - 2*pdfMargin) / pdfCharW)
+	linesPerPage := int((page.H - 2*pdfMargin) / pdfLineH)
+	firstLineY := page.H - pdfMargin
+
 	// Title-page block.
 	titleBlock := []string{}
 	if title != "" {
 		titleBlock = append(titleBlock, "")
-		titleBlock = append(titleBlock, center(title, pdfCharsPerLine))
+		titleBlock = append(titleBlock, center(title, charsPerLine))
 		if byline != "" {
-			titleBlock = append(titleBlock, center(byline, pdfCharsPerLine))
+			titleBlock = append(titleBlock, center(byline, charsPerLine))
 		}
 		if contact != "" {
-			titleBlock = append(titleBlock, center(contact, pdfCharsPerLine))
+			titleBlock = append(titleBlock, center(contact, charsPerLine))
 		}
 		if logline != "" {
 			titleBlock = append(titleBlock, "")
-			titleBlock = append(titleBlock, wrapLine(logline, pdfCharsPerLine)...)
+			titleBlock = append(titleBlock, wrapLine(logline, charsPerLine)...)
 		}
 		titleBlock = append(titleBlock, "")
 	}
@@ -134,7 +152,7 @@ func formatScriptPDF(script *Script) []byte {
 	raw := formatForTxt(script.Content)
 	var contentLines []string
 	for _, ln := range strings.Split(raw, "\n") {
-		contentLines = append(contentLines, wrapLine(ln, pdfCharsPerLine)...)
+		contentLines = append(contentLines, wrapLine(ln, charsPerLine)...)
 	}
 	for len(contentLines) > 0 && contentLines[len(contentLines)-1] == "" {
 		contentLines = contentLines[:len(contentLines)-1]
@@ -142,10 +160,10 @@ func formatScriptPDF(script *Script) []byte {
 
 	pages := [][]string{}
 	if len(titleBlock) > 0 {
-		pages = append(pages, chunk(titleBlock)...)
+		pages = append(pages, chunk(titleBlock, linesPerPage)...)
 	}
 	if len(contentLines) > 0 {
-		pages = append(pages, chunk(contentLines)...)
+		pages = append(pages, chunk(contentLines, linesPerPage)...)
 	}
 	if len(pages) == 0 {
 		pages = [][]string{{}}
@@ -173,11 +191,11 @@ func formatScriptPDF(script *Script) []byte {
 		writeObj(fmt.Sprintf(
 			"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.0f %.0f]"+
 				" /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>",
-			pdfPageW, pdfPageH, contentStart+len(pages), contentStart+i))
+			page.W, page.H, contentStart+len(pages), contentStart+i))
 	}
 	// content streams
 	for _, p := range pages {
-		stream := contentStream(p)
+		stream := contentStream(p, firstLineY)
 		writeObj(fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream))
 	}
 	// font

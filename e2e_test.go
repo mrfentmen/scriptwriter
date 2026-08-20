@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -544,7 +545,7 @@ func TestExportAllAndPDFRoutes(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/pdf") {
 		t.Errorf("pdf content-type wrong: %q", ct)
 	}
-	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename="alpha.pdf"`) {
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename="alpha-letter.pdf"`) {
 		t.Errorf("pdf filename wrong: %q", cd)
 	}
 	if !strings.HasPrefix(rec.Body.String(), "%PDF-") || !strings.HasSuffix(rec.Body.String(), "%%EOF\n") {
@@ -872,6 +873,88 @@ func TestStaticAssetsAndErrorPage(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if !strings.Contains(rec.Body.String(), "favicon.svg") || !strings.Contains(rec.Body.String(), "og:title") {
 		t.Errorf("login page missing favicon/og tags")
+	}
+}
+
+func TestWorkspaceNewUIHooks(t *testing.T) {
+	userID := mustCreateUser(t, "sub-ui", "ui@example.com", "UI")
+	cookie := authCookie(userID, "UI")
+	id := newScriptViaHandler(t, cookie)
+
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d", id), nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	html := rec.Body.String()
+	for _, want := range []string{
+		"id=\"find-btn\"", "id=\"find-bar\"", "id=\"find-input\"", "id=\"replace-input\"",
+		"id=\"help-btn\"", "id=\"line-numbers\"", "parseFDX", ".fdx",
+		"PDF (Letter)", "PDF (A4)", "size=a4", "conflict-keep",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("workspace missing %q", want)
+		}
+	}
+}
+
+func TestCompression(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/privacy", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Errorf("expected gzip Content-Encoding, got %q", rec.Header().Get("Content-Encoding"))
+	}
+	if rec.Header().Get("Vary") == "" {
+		t.Errorf("missing Vary: Accept-Encoding")
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("response is not gzip: %v", err)
+	}
+	defer gz.Close()
+	body, _ := io.ReadAll(gz)
+	if !strings.Contains(string(body), "Privacy Policy") {
+		t.Errorf("gzip body missing content")
+	}
+
+	// No Accept-Encoding → identity, no Content-Encoding header.
+	req = httptest.NewRequest(http.MethodGet, "/privacy", nil)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "" {
+		t.Errorf("unexpected Content-Encoding without Accept-Encoding")
+	}
+}
+
+func TestPDFPageSizes(t *testing.T) {
+	userID := mustCreateUser(t, "sub-pdfsize", "pdfsize@example.com", "PDF Size")
+	cookie, csrf := authCookieWithCSRF(userID, "PDF Size")
+	id := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, id, "Size Flick", "", "INT. ROOM - DAY\nJOHN\nHello.")
+
+	// Letter default: filename carries -letter, MediaBox 612x792
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/download/pdf", id), nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename="size-flick-letter.pdf"`) {
+		t.Errorf("letter filename wrong: %q", cd)
+	}
+	if !strings.Contains(rec.Body.String(), "/MediaBox [0 0 612 792]") {
+		t.Errorf("letter mediabox missing")
+	}
+
+	// A4 via ?size=a4: filename carries -a4, MediaBox 595x842
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/download/pdf?size=a4", id), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename="size-flick-a4.pdf"`) {
+		t.Errorf("a4 filename wrong: %q", cd)
+	}
+	if !strings.Contains(rec.Body.String(), "/MediaBox [0 0 595 842]") {
+		t.Errorf("a4 mediabox missing")
 	}
 }
 

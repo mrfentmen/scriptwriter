@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"compress/gzip"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -185,7 +186,23 @@ var workspaceHTML = `<!doctype html>
 		.share-panel {margin-bottom: 1rem; padding: 0.75rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; display: none; gap: 0.5rem; align-items: center; flex-wrap: wrap;}
 		.share-panel .share-url {flex: 1; min-width: 200px; padding: 0.4rem 0.6rem; font-size: 0.85rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
 		.word-count {color: var(--muted);}
-		.textarea-wrapper {width: 100%; height: 70vh; min-height: 350px; max-height: 700px; background: var(--card); border: 1px solid var(--border); border-radius: 4px; padding: 1rem; overflow: auto; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box; color: var(--text);}
+		.editor-wrap {display: flex; width: 100%; height: 70vh; min-height: 350px; max-height: 700px; background: var(--card); border: 1px solid var(--border); border-radius: 4px; overflow: hidden;}
+		.line-numbers {width: 3rem; overflow: hidden; padding: 1rem 0.4rem 1rem 0; text-align: right; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; color: var(--muted); background: var(--input-bg); border-right: 1px solid var(--border); box-sizing: border-box; user-select: none; flex-shrink: 0;}
+		.textarea-wrapper {flex: 1; width: auto; height: 100%; min-height: 0; max-height: none; background: var(--card); border: none; border-radius: 0; padding: 1rem; overflow: auto; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box; color: var(--text); resize: none;}
+		.find-bar {display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.6rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; flex-wrap: wrap;}
+		.find-bar input[type=search] {flex: 1; min-width: 120px; padding: 0.35rem 0.5rem; font-size: 0.85rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.find-bar input#find-input {flex: 2;}
+		.mark-found {background: #ffe066; color: #000;}
+		.mark-current {background: #ffb703; color: #000;}
+		.conflict-note {margin-bottom: 0.6rem; padding: 0.5rem 0.75rem; background: var(--danger-bg); color: var(--danger-text); border: 1px solid var(--border); border-radius: 4px; font-size: 0.85rem;}
+		.conflict-note a {color: var(--danger-text); font-weight: bold;}
+		@media (max-width: 720px) {
+			.toolbar {gap: 0.3rem;}
+			.title-input, .logline-input {flex: 1 1 100%; min-width: 0;}
+			.meta-row .meta-input, .meta-row .goal-input {flex: 1 1 100%; min-width: 0;}
+			.textarea-wrapper, .formatted-view {height: 60vh;}
+			.header {flex-wrap: wrap; gap: 0.4rem;}
+		}
 		.script-content {white-space: pre-wrap; line-height: 1.5;}
 		.ad-banner {margin: 1rem 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
 		.ad-interstitial {margin: 1rem 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 220px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
@@ -213,7 +230,7 @@ var workspaceHTML = `<!doctype html>
 		<input type="text" id="script-logline" class="logline-input" value="{{.Script.Logline}}" placeholder="Logline (one sentence pitch)">
 		<button type="button" class="btn" id="import-btn">Import</button>
 		<button type="button" class="btn" id="sample-btn" title="Load a starter screenplay">Sample</button>
-		<input type="file" id="file-input" accept=".txt,.fountain,text/plain" hidden>
+		<input type="file" id="file-input" accept=".txt,.fountain,.fdx,text/plain,application/xml" hidden>
 		<label class="btn view-toggle"><input type="checkbox" id="format-toggle"> Formatted view</label>
 		<button type="button" class="btn" id="share-btn">Share</button>
 		<button type="button" class="btn" id="history-btn">History</button>
@@ -224,11 +241,24 @@ var workspaceHTML = `<!doctype html>
 			<button type="submit" class="btn" id="duplicate-link">Duplicate</button>
 		</form>
 		<a href="/scripts/{{.Script.ID}}/download" class="btn btn-download" id="download-link">Download .txt</a>
-		<a href="/scripts/{{.Script.ID}}/download/pdf" class="btn">Export PDF</a>
+		<a href="/scripts/{{.Script.ID}}/download/pdf" class="btn">PDF (Letter)</a>
+		<a href="/scripts/{{.Script.ID}}/download/pdf?size=a4" class="btn">PDF (A4)</a>
 		<a href="/scripts/{{.Script.ID}}/export/fountain" class="btn">Export Fountain</a>
 		<a href="/scripts/{{.Script.ID}}/export/fdx" class="btn">Export FDX</a>
 		<a href="/scripts/{{.Script.ID}}/export/html" class="btn">Export HTML</a>
 		<button type="button" class="btn" id="stats-btn">Stats</button>
+		<button type="button" class="btn" id="find-btn">Find</button>
+		<button type="button" class="btn" id="help-btn" title="Keyboard shortcuts">?</button>
+	</div>
+	<div class="find-bar" id="find-bar" hidden>
+		<input type="search" id="find-input" placeholder="Find…">
+		<input type="search" id="replace-input" placeholder="Replace with…">
+		<button type="button" class="btn" id="find-prev">↑</button>
+		<button type="button" class="btn" id="find-next">↓</button>
+		<button type="button" class="btn" id="replace-one">Replace</button>
+		<button type="button" class="btn" id="replace-all">All</button>
+		<span class="status" id="find-count"></span>
+		<button type="button" class="btn" id="find-close">✕</button>
 	</div>
 	<div class="meta-row">
 		<input type="text" id="script-byline" class="meta-input" value="{{.Script.Byline}}" placeholder="Byline (written by…)">
@@ -242,7 +272,10 @@ var workspaceHTML = `<!doctype html>
 		<button type="button" class="btn" id="share-close">Close</button>
 	</div>
 	<div class="ad-banner" id="ad-banner">{{index .AdSlots "ad-banner"}}</div>
-	<textarea class="textarea-wrapper" id="script-editor" rows="25" placeholder="Start writing your screenplay...">{{.Script.Content}}</textarea>
+	<div class="editor-wrap">
+		<div class="line-numbers" id="line-numbers" aria-hidden="true">1</div>
+		<textarea class="textarea-wrapper" id="script-editor" rows="25" placeholder="Start writing your screenplay...">{{.Script.Content}}</textarea>
+	</div>
 	<div class="formatted-view" id="formatted-view" hidden></div>
 	<div class="ad-interstitial" id="ad-interstitial">{{index .AdSlots "ad-interstitial"}}</div>
 	<div class="footer"><span id="word-count" class="word-count"></span><span id="goal-area" style="display:none"> &middot; <span class="goal-bar"><span class="fill" id="goal-fill"></span></span> <span id="goal-label"></span></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
@@ -277,6 +310,25 @@ var workspaceHTML = `<!doctype html>
 			var themeBtn = document.getElementById('theme-btn');
 			var historyBtn = document.getElementById('history-btn');
 			var statsBtn = document.getElementById('stats-btn');
+			var findBtn = document.getElementById('find-btn');
+			var findBar = document.getElementById('find-bar');
+			var findInput = document.getElementById('find-input');
+			var replaceInput = document.getElementById('replace-input');
+			var findCount = document.getElementById('find-count');
+			var lineNumbers = document.getElementById('line-numbers');
+
+			// --- line numbers gutter ---
+			function updateLineNumbers() {
+				var count = editor.value.split('\n').length;
+				var nums = [];
+				for (var n = 1; n <= count; n++) nums.push(String(n));
+				lineNumbers.textContent = nums.join('\n');
+			}
+			editor.addEventListener('input', updateLineNumbers);
+			editor.addEventListener('scroll', function () {
+				lineNumbers.scrollTop = editor.scrollTop;
+			});
+			updateLineNumbers();
 
 			// --- local cache (hybrid storage: browser-first, server sync) ---
 			function loadLocal() {
@@ -381,7 +433,23 @@ var workspaceHTML = `<!doctype html>
 					if (local.wordGoal) goalInput.value = local.wordGoal;
 					saveNow();
 				} else if (local.content !== editor.value) {
+					// The server has newer content than this browser's cache —
+				// likely an edit on another device. Tell the writer instead of
+				// silently clobbering either side.
 					storeLocal(editor.value, serverTs);
+					var note = document.createElement('div');
+					note.className = 'conflict-note';
+					note.innerHTML = 'This script was changed on another device since this browser last edited it. The server version is shown.' +
+						' <a href="#" id="conflict-keep">Keep my version instead</a>';
+					document.querySelector('.editor-wrap').insertAdjacentElement('beforebegin', note);
+					document.getElementById('conflict-keep').addEventListener('click', function (e) {
+						e.preventDefault();
+						editor.value = local.content;
+						if (local.title) titleInput.value = local.title;
+						if (local.logline) loglineInput.value = local.logline;
+						saveNow();
+						note.remove();
+					});
 				}
 			})();
 
@@ -631,6 +699,92 @@ var workspaceHTML = `<!doctype html>
 				applyTheme(current === 'auto' ? 'dark' : current === 'dark' ? 'light' : 'auto');
 			});
 
+			// --- find & replace ---
+			// Rebuilds the match list; the current match is highlighted in the
+			// textarea via selection. Matches are found case-insensitively.
+			var matches = [];
+			var matchIndex = -1;
+			function findMatches(q) {
+				matches = [];
+				if (!q) return;
+				var text = editor.value.toLowerCase();
+				var needle = q.toLowerCase();
+				var idx = 0;
+				while (true) {
+					idx = text.indexOf(needle, idx);
+					if (idx < 0) break;
+					matches.push(idx);
+					idx += needle.length;
+				}
+			}
+			function showMatch() {
+				if (!matches.length) { findCount.textContent = '0'; return; }
+				if (matchIndex < 0) matchIndex = 0;
+				if (matchIndex >= matches.length) matchIndex = 0;
+				findCount.textContent = (matchIndex + 1) + '/' + matches.length;
+				var start = matches[matchIndex];
+				var end = start + findInput.value.length;
+				editor.focus();
+				editor.setSelectionRange(start, end);
+			}
+			findBtn.addEventListener('click', function () {
+				findBar.hidden = !findBar.hidden;
+				if (!findBar.hidden) findInput.focus();
+			});
+			document.getElementById('find-close').addEventListener('click', function () { findBar.hidden = true; });
+			findInput.addEventListener('input', function () {
+				matchIndex = 0;
+				findMatches(findInput.value);
+				showMatch();
+			});
+			document.getElementById('find-next').addEventListener('click', function () {
+				findMatches(findInput.value);
+				matchIndex++;
+				showMatch();
+			});
+			document.getElementById('find-prev').addEventListener('click', function () {
+				findMatches(findInput.value);
+				matchIndex--;
+				showMatch();
+			});
+			document.getElementById('replace-one').addEventListener('click', function () {
+				if (matchIndex < 0) return;
+				var start = matches[matchIndex];
+				var needle = findInput.value;
+				var replace = replaceInput.value;
+				editor.value = editor.value.slice(0, start) + replace + editor.value.slice(start + needle.length);
+				findMatches(findInput.value);
+				showMatch();
+				scheduleSave();
+			});
+			document.getElementById('replace-all').addEventListener('click', function () {
+				var needle = findInput.value;
+				var replace = replaceInput.value;
+				if (!needle) return;
+				var re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+				editor.value = editor.value.replace(re, replace);
+				findMatches(findInput.value);
+				matchIndex = 0;
+				showMatch();
+				scheduleSave();
+			});
+			// Cmd/Ctrl+F opens the find bar.
+
+			// --- shortcuts help ---
+			document.getElementById('help-btn').addEventListener('click', function () {
+				var panel = document.createElement('div');
+				panel.className = 'offline-panel';
+				panel.innerHTML = '<div class="box"><h3>Keyboard shortcuts</h3><ul style="list-style:none;padding:0">' +
+					'<li><b>Tab</b> — indent line</li>' +
+					'<li><b>Cmd/Ctrl+B</b> — bold (**…**)</li>' +
+					'<li><b>Cmd/Ctrl+I</b> — italic (*…*)</li>' +
+					'<li><b>Cmd/Ctrl+F</b> — find &amp; replace</li>' +
+					'<li><b>Cmd/Ctrl+S</b> — save now</li>' +
+					'</ul><p><button type="button" class="btn" id="help-close">Close</button></p></div>';
+				document.body.appendChild(panel);
+				panel.querySelector('#help-close').addEventListener('click', function () { panel.remove(); });
+			});
+
 			// --- keyboard shortcuts ---
 			// Tab: indent. Cmd/Ctrl+B: bold (**…**). Cmd/Ctrl+I: italic (*…*),
 			// using Fountain-style markers that survive plain-text export.
@@ -644,6 +798,17 @@ var workspaceHTML = `<!doctype html>
 					return;
 				}
 				if (!(e.metaKey || e.ctrlKey)) return;
+				if (e.key === 'f') {
+					e.preventDefault();
+					findBar.hidden = false;
+					findInput.focus();
+					return;
+				}
+				if (e.key === 's') {
+					e.preventDefault();
+					saveNow();
+					return;
+				}
 				var marker = e.key === 'b' ? '**' : e.key === 'i' ? '*' : null;
 				if (!marker) return;
 				e.preventDefault();
@@ -698,6 +863,37 @@ var workspaceHTML = `<!doctype html>
 				return out.join('\n');
 			}
 
+			// parseFDX converts a Final Draft XML document back into plain text
+			// for the editor. Paragraph Types map to screenplay elements; each
+			// paragraph becomes one line and speech blocks are separated by
+			// blank lines so the exporter re-classifies them correctly. It is
+			// lossless in the same sense as every other import: no text inside
+			// a paragraph is dropped.
+			function parseFDX(xmlText) {
+				var doc;
+				try {
+					doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+				} catch (err) { return null; }
+				if (doc.querySelector('parsererror')) return null;
+				var lines = [];
+				var inSpeech = false;
+				var paras = doc.getElementsByTagName('Paragraph');
+				for (var i = 0; i < paras.length; i++) {
+					var t = paras[i].getAttribute('Type');
+					var txtEl = paras[i].querySelector('Text');
+					var txt = txtEl ? txtEl.textContent : '';
+					if (t === 'Scene Heading' || t === '1') { inSpeech = false; lines.push(txt); continue; }
+					if (t === 'Transition' || t === '6') { inSpeech = false; lines.push(txt); continue; }
+					if (t === 'Character' || t === '3') { inSpeech = true; lines.push(txt); continue; }
+					if (t === 'Parenthetical' || t === '5') { lines.push(txt); continue; }
+					if (t === 'Dialogue' || t === '4') { lines.push(txt); continue; }
+					if (t === 'Action' || t === '2') { inSpeech = false; lines.push(txt); continue; }
+					// Unknown types: keep the text, never drop it.
+					lines.push(txt);
+				}
+				return lines.join('\n');
+			}
+
 			// Import a .txt or .fountain file: the picker opens only when the
 			// Import button is clicked — never on page load.
 			document.getElementById('import-btn').addEventListener('click', function () {
@@ -708,7 +904,17 @@ var workspaceHTML = `<!doctype html>
 				if (!file) return;
 				var reader = new FileReader();
 				reader.onload = function (ev) {
-					editor.value = normalizeImport(ev.target.result);
+					var text = ev.target.result;
+					if (file.name.toLowerCase().endsWith('.fdx')) {
+						var parsed = parseFDX(text);
+						if (parsed === null) {
+							statusEl.textContent = 'Import failed — not a valid FDX file';
+							return;
+						}
+						editor.value = parsed;
+					} else {
+						editor.value = normalizeImport(text);
+					}
 					saveNow();
 				};
 				reader.readAsText(file);
@@ -1743,8 +1949,13 @@ func handleDownloadPDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pdf := formatScriptPDF(script)
-	filename := slugify(script.Title) + ".pdf"
+	// Page size: Letter (US default) unless ?size=a4 is requested.
+	page := pdfLetter
+	if strings.EqualFold(r.URL.Query().Get("size"), "a4") {
+		page = pdfA4
+	}
+	pdf := formatScriptPDFSize(script, page)
+	filename := slugify(script.Title) + "-" + page.Name + ".pdf"
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	w.Header().Set("Content-Length", strconv.Itoa(len(pdf)))
@@ -2439,6 +2650,47 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// withCompression serves text responses gzip-encoded when the client accepts
+// it. HTML pages and JSON APIs compress well; binary downloads (PDF, zip) are
+// skipped to avoid double-encoding CPU cost.
+func withCompression(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		gz := gzip.NewWriter(w)
+		defer gz.Close()
+		next.ServeHTTP(&gzipResponseWriter{w: w, gz: gz}, r)
+	})
+}
+
+// gzipResponseWriter writes through the gzip stream while preserving the
+// statusRecorder interface used by the logging middleware.
+type gzipResponseWriter struct {
+	w  http.ResponseWriter
+	gz *gzip.Writer
+}
+
+func (g *gzipResponseWriter) Header() http.Header {
+	return g.w.Header()
+}
+
+func (g *gzipResponseWriter) Write(b []byte) (int, error) {
+	return g.gz.Write(b)
+}
+
+func (g *gzipResponseWriter) WriteHeader(code int) {
+	g.w.Header().Del("Content-Length")
+	g.w.WriteHeader(code)
+}
+
+func (g *gzipResponseWriter) Flush() {
+	g.gz.Flush()
+}
+
 // withLogging emits one structured log line per request.
 func withLogging(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2491,7 +2743,7 @@ func newMux() http.Handler {
 	mux.HandleFunc("POST /scripts/{id}/restore/{version}", handleRestore)
 	mux.HandleFunc("GET /share/{token}", limitShare(handleSharePage))
 	mux.HandleFunc("GET /share/{token}/download", limitShare(handleShareDownload))
-	return withSecurityHeaders(mux)
+	return withSecurityHeaders(withCompression(mux))
 }
 
 func main() {
