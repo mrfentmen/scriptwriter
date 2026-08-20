@@ -1,0 +1,24 @@
+[Unit]
+Description=ScriptWriter
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/scriptwriter
+EnvironmentFile=/etc/scriptwriter.env
+ExecStart=/opt/scriptwriter/scriptwriting-app
+Restart=on-failure
+RestartSec=3
+
+# Hardening (https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/scriptwriter
+# /opt/scriptwriter must be writable: it holds the SQLite DB and backups.
+# With ProtectSystem=strict that means listing it in ReadWritePaths (above).
+
+[Install]
+WantedBy=multi-user.target

@@ -1507,6 +1507,141 @@ func TestBusyTimeoutConcurrentWrites(t *testing.T) {
 	}
 }
 
+// TestSingleScriptJSONExportAndSitemap covers the per-script JSON backup,
+// the sitemap, and the branded 429 page from the login limiter.
+func TestSingleScriptJSONExportAndSitemap(t *testing.T) {
+	userID := mustCreateUser(t, "sub-js", "js@example.com", "JS")
+	cookie, csrf := authCookieWithCSRF(userID, "JS")
+	id := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, id, "JSON Backup", "A logline.", "INT. ROOM - DAY\nJOHN\nHello.\n")
+
+	// Single-script JSON export.
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/export/json", id), nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("script json export: expected 200, got %d", rec.Code)
+	}
+	var out struct {
+		Script struct {
+			Title   string `json:"title"`
+			Logline string `json:"logline"`
+			Content string `json:"content"`
+		} `json:"script"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("script json export decode: %v", err)
+	}
+	if out.Script.Title != "JSON Backup" || !strings.Contains(out.Script.Content, "JOHN") {
+		t.Errorf("script json export content wrong: %+v", out.Script)
+	}
+	if !strings.Contains(rec.Header().Get("Content-Disposition"), ".json") {
+		t.Errorf("script json export missing .json disposition: %q", rec.Header().Get("Content-Disposition"))
+	}
+
+	// Non-owner gets 404.
+	otherID := mustCreateUser(t, "sub-js2", "js2@example.com", "JS2")
+	otherCookie, _ := authCookieWithCSRF(otherID, "JS2")
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/export/json", id), nil)
+	req.AddCookie(otherCookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("non-owner json export: expected 404, got %d", rec.Code)
+	}
+
+	// Sitemap lists public pages and robots points at it.
+	req = httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/privacy") {
+		t.Errorf("sitemap: expected 200 with /privacy, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "/sitemap.xml") {
+		t.Errorf("robots.txt should reference sitemap.xml")
+	}
+}
+
+// TestBulkRestoreFromTrash verifies restoring several trashed scripts at once
+// via the bulk-restore endpoint.
+func TestBulkRestoreFromTrash(t *testing.T) {
+	userID := mustCreateUser(t, "sub-br", "br@example.com", "BR")
+	cookie, csrf := authCookieWithCSRF(userID, "BR")
+	id1 := newScriptViaHandler(t, cookie)
+	id2 := newScriptViaHandler(t, cookie)
+	id3 := newScriptViaHandler(t, cookie)
+	_ = id3 // the survivor that must NOT be trashed
+
+	// Soft-delete two of the three.
+	for _, id := range []int64{id1, id2} {
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/delete", id), strings.NewReader("_csrf="+csrf))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		newMux().ServeHTTP(rec, req)
+		if rec.Code != http.StatusFound {
+			t.Fatalf("delete %d: expected 302, got %d", id, rec.Code)
+		}
+	}
+	trashed, err := store.ListTrash(userID)
+	if err != nil || len(trashed) != 2 {
+		t.Fatalf("expected 2 trashed, got %d (err %v)", len(trashed), err)
+	}
+
+	// Bulk restore both.
+	req := httptest.NewRequest(http.MethodPost, "/scripts/bulk-restore",
+		strings.NewReader("_csrf="+csrf+"&ids="+fmt.Sprintf("%d,%d", id1, id2)))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("bulk restore: expected 302, got %d", rec.Code)
+	}
+	trashed, err = store.ListTrash(userID)
+	if err != nil || len(trashed) != 0 {
+		t.Errorf("after bulk restore: expected 0 trashed, got %d (err %v)", len(trashed), err)
+	}
+	scripts, err := store.ListScripts(userID)
+	if err != nil || len(scripts) != 3 {
+		t.Errorf("after bulk restore: expected 3 active, got %d (err %v)", len(scripts), err)
+	}
+}
+
+// TestBranded429 verifies the rate limiters render the branded error page
+// (with a real 429 status) instead of a bare text response. It uses a unique
+// IP so the shared global login limiter's budget is untouched for other tests.
+func TestBranded429(t *testing.T) {
+	mux := newMux()
+	const ip = "203.0.113.77:1234" // unique to this test
+	// 30 requests are allowed; the 31st within the window is a branded 429.
+	for i := 0; i <= loginRateLimiter.limit; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/login", nil)
+		req.RemoteAddr = ip
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if i < loginRateLimiter.limit {
+			if rec.Code == http.StatusTooManyRequests {
+				t.Fatalf("request %d should be allowed", i)
+			}
+			continue
+		}
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("expected 429 on request %d, got %d", i, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "ScriptWriter") {
+			t.Errorf("429 should use the branded error page, got %q", rec.Body.String()[:min(80, len(rec.Body.String()))])
+		}
+		if rec.Header().Get("X-RateLimit-Remaining") != "0" {
+			t.Errorf("429 should report 0 remaining, got %q", rec.Header().Get("X-RateLimit-Remaining"))
+		}
+	}
+}
+
 // TestWorkspaceBatchHooks verifies the workspace page carries this batch's UI:
 // focus mode, daily word tracking, find-bar keyboard nav ids.
 func TestWorkspaceBatchHooks(t *testing.T) {
@@ -1519,7 +1654,7 @@ func TestWorkspaceBatchHooks(t *testing.T) {
 	rec := httptest.NewRecorder()
 	newMux().ServeHTTP(rec, req)
 	html := rec.Body.String()
-	for _, want := range []string{"focus-btn", "today-words", "find-input", "find-next", "find-prev"} {
+	for _, want := range []string{"focus-btn", "today-words", "find-input", "find-next", "find-prev", "export-json-link"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("workspace missing %q", want)
 		}

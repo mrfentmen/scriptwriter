@@ -590,6 +590,29 @@ func (s *Store) ListTrash(userID int64) ([]Script, error) {
 	return scripts, rows.Err()
 }
 
+// RestoreScripts un-deletes several trashed scripts at once (bulk restore
+// from the trash page). Non-owned or non-trashed ids are ignored.
+func (s *Store) RestoreScripts(userID int64, scriptIDs []int64) error {
+	if len(scriptIDs) == 0 {
+		return nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(scriptIDs)), ",")
+	args := make([]any, 0, len(scriptIDs)+1)
+	args = append(args, userID)
+	for _, id := range scriptIDs {
+		args = append(args, id)
+	}
+	_, err := s.db.Exec(
+		`UPDATE scripts SET deleted_at = NULL
+		 WHERE user_id = ? AND id IN (`+placeholders+`) AND deleted_at IS NOT NULL`,
+		args...,
+	)
+	if err != nil {
+		return fmt.Errorf("bulk restore scripts: %w", err)
+	}
+	return nil
+}
+
 // RestoreScript un-deletes a trashed script the user owns. Rows affected 0
 // means not found/not owned/not in trash.
 func (s *Store) RestoreScript(userID, scriptID int64) (int64, error) {

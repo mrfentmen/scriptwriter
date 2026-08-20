@@ -219,6 +219,10 @@ var workspaceHTML = `<!doctype html>
 		body.focus-mode .header, body.focus-mode .toolbar, body.focus-mode .meta-row, body.focus-mode .share-panel, body.focus-mode .find-bar, body.focus-mode .footer, body.focus-mode .ad-banner, body.focus-mode .ad-interstitial, body.focus-mode .conflict-note {display: none;}
 		body.focus-mode {padding: 0;}
 		body.focus-mode .editor-wrap {height: 100vh; max-height: none; border: none; border-radius: 0;}
+		.trend {display: flex; align-items: flex-end; gap: 0.4rem; margin: 0.5rem 0 0.8rem;}
+		.trend-col {display: flex; flex-direction: column; align-items: center; gap: 0.2rem;}
+		.trend-bar {width: 22px; background: var(--accent); border-radius: 2px 2px 0 0;}
+		.trend-label {font-size: 0.7rem; color: var(--muted);}
 		@media print {
 			body * {visibility: hidden;}
 			#print-zone, #print-zone * {visibility: visible;}
@@ -268,6 +272,7 @@ var workspaceHTML = `<!doctype html>
 		<a href="/scripts/{{.Script.ID}}/export/fountain" class="btn">Export Fountain</a>
 		<a href="/scripts/{{.Script.ID}}/export/fdx" class="btn">Export FDX</a>
 		<a href="/scripts/{{.Script.ID}}/export/html" class="btn">Export HTML</a>
+		<a href="/scripts/{{.Script.ID}}/export/json" class="btn" id="export-json-link">Backup (.json)</a>
 		<button type="button" class="btn" id="stats-btn">Stats</button>
 		<button type="button" class="btn" id="find-btn">Find</button>
 		<button type="button" class="btn" id="print-btn">Print</button>
@@ -652,10 +657,31 @@ var workspaceHTML = `<!doctype html>
 					sharePanel.style.display = 'none';
 					statusEl.textContent = 'Share link revoked';
 				}).catch(function () { statusEl.textContent = 'Revoke failed'; });
-			});
-			document.getElementById('share-close').addEventListener('click', function () {
-				sharePanel.style.display = 'none';
-			});
+			});				document.getElementById('share-close').addEventListener('click', function () {
+					sharePanel.style.display = 'none';
+					shareBtn.focus();
+				});
+				sharePanel.setAttribute('role', 'dialog');
+				sharePanel.setAttribute('aria-label', 'Share link');
+
+			// --- 7-day writing trend from the daily word tracker (sw:daily) ---
+			function trendHTML() {
+				try {
+					var all = JSON.parse(localStorage.getItem('sw:daily') || '{}');
+					var keys = Object.keys(all).sort().slice(-7);
+					if (!keys.length) return '<h4>Last 7 days</h4><p>No writing tracked yet — start typing and come back tomorrow.</p>';
+					var max = 1;
+					keys.forEach(function (k) { if (all[k] > max) max = all[k]; });
+					var bars = keys.map(function (k) {
+						var h = Math.max(6, Math.round(all[k] / max * 60));
+						var label = k.slice(5); // MM-DD
+						return '<div class="trend-col" title="' + label + ': ' + all[k] + ' words">' +
+							'<div class="trend-bar" style="height:' + h + 'px"></div>' +
+							'<div class="trend-label">' + label + '</div></div>';
+					}).join('');
+					return '<h4>Last 7 days</h4><div class="trend">' + bars + '</div>';
+				} catch (e) { return ''; }
+			}
 
 			// --- script stats: scene + character index, per-scene word counts ---
 			function buildStats(text) {
@@ -715,10 +741,18 @@ var workspaceHTML = `<!doctype html>
 				}
 				var panel = document.createElement('div');
 				panel.className = 'offline-panel';
-				panel.innerHTML = '<div class="box">' + html +
+				panel.setAttribute('role', 'dialog');
+				panel.setAttribute('aria-label', 'Script stats');
+				panel.innerHTML = '<div class="box">' + html + trendHTML() +
 					'<p><button type="button" class="btn" id="stats-close">Close</button></p></div>';
 				document.body.appendChild(panel);
-				panel.querySelector('#stats-close').addEventListener('click', function () { panel.remove(); });
+				var closeBtn = panel.querySelector('#stats-close');
+				closeBtn.addEventListener('click', function () { panel.remove(); statsBtn.focus(); });
+				closeBtn.focus();
+				// Esc closes any open panel.
+				panel.addEventListener('keydown', function (e) {
+					if (e.key === 'Escape') { panel.remove(); statsBtn.focus(); }
+				});
 				// Clicking a scene jumps the editor cursor to that scene's line.
 				panel.querySelectorAll('a[data-scene]').forEach(function (a) {
 					a.addEventListener('click', function (e) {
@@ -768,8 +802,6 @@ var workspaceHTML = `<!doctype html>
 							}).catch(function () { statusEl.textContent = 'Offline — restore needs a connection'; });
 						});
 					});
-					panel.querySelector('#hist-close').addEventListener('click', function () { panel.remove(); });
-
 					// Compare two versions: fetch both contents and render a simple
 					// line diff (added lines in green, removed in red).
 					panel.querySelector('#hist-compare').addEventListener('click', function () {
@@ -786,11 +818,17 @@ var workspaceHTML = `<!doctype html>
 						})).then(function (res) {
 							diffEl.innerHTML = simpleDiff(res[0].content, res[1].content);
 						}).catch(function () { diffEl.textContent = 'Offline — compare needs a connection'; });
+					});					}).catch(function () { statusEl.textContent = 'Offline — history needs a connection'; });
 					});
-				}).catch(function () { statusEl.textContent = 'Offline — history needs a connection'; });
-			});
 
-			// simpleDiff renders a line diff of two texts: removed lines prefixed
+					var histClose = panel.querySelector('#hist-close');
+					histClose.addEventListener('click', function () { panel.remove(); historyBtn.focus(); });
+					histClose.focus();
+					panel.addEventListener('keydown', function (e) {
+						if (e.key === 'Escape') { panel.remove(); historyBtn.focus(); }
+					});
+
+					// simpleDiff renders a line diff of two texts: removed lines prefixed
 			// with a red −, added lines with a green +, unchanged lines shown
 			// with their original prefix. Line-based, nothing fancy.
 			function simpleDiff(a, b) {
@@ -1446,11 +1484,17 @@ var trashHTML = `<!doctype html>
 		<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
 		<button type="submit" class="btn btn-danger">Empty trash ({{len .Scripts}})</button>
 	</form>
+	<form method="POST" action="/scripts/bulk-restore" id="bulk-restore-form" style="margin-bottom:1rem">
+		<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+		<input type="hidden" name="ids" id="bulk-restore-ids">
+		<button type="submit" class="btn" id="bulk-restore-btn" disabled>Restore selected</button>
+	</form>
 	<table>
-		<thead><tr><th>Title</th><th>Deleted</th><th>Actions</th></tr></thead>
+		<thead><tr><th><input type="checkbox" id="trash-select-all" aria-label="Select all"></th><th>Title</th><th>Deleted</th><th>Actions</th></tr></thead>
 		<tbody>
 		{{range .Scripts}}
 			<tr>
+				<td><input type="checkbox" class="trash-select" value="{{.ID}}" aria-label="Select {{.Title}}"></td>
 				<td>{{.Title}}</td>
 				<td>{{.UpdatedAt.Format "Jan 02, 2006 15:04"}}</td>
 				<td>
@@ -1479,6 +1523,35 @@ var trashHTML = `<!doctype html>
 				}
 			});
 		});
+		// Bulk restore: checkboxes fill a hidden ids input on submit.
+		var bulkForm = document.getElementById('bulk-restore-form');
+		if (bulkForm) {
+			var bulkIds = document.getElementById('bulk-restore-ids');
+			var bulkBtn = document.getElementById('bulk-restore-btn');
+			var selectAll = document.getElementById('trash-select-all');
+			function updateBulk() {
+				var ids = Array.prototype.slice.call(document.querySelectorAll('.trash-select:checked')).map(function (c) { return c.value; });
+				bulkIds.value = ids.join(',');
+				bulkBtn.disabled = ids.length === 0;
+				if (selectAll) {
+					var all = document.querySelectorAll('.trash-select');
+					selectAll.checked = all.length > 0 && ids.length === all.length;
+					selectAll.indeterminate = ids.length > 0 && ids.length < all.length;
+				}
+			}
+			document.querySelectorAll('.trash-select').forEach(function (c) { c.addEventListener('change', updateBulk); });
+			if (selectAll) {
+				selectAll.addEventListener('change', function () {
+					document.querySelectorAll('.trash-select').forEach(function (c) { c.checked = selectAll.checked; });
+					updateBulk();
+				});
+			}
+			bulkForm.addEventListener('submit', function (e) {
+				var ids = bulkIds.value.split(',').filter(Boolean);
+				if (!ids.length) { e.preventDefault(); return; }
+				if (!window.confirm('Restore ' + ids.length + ' selected script(s)?')) e.preventDefault();
+			});
+		}
 	</script>
 </body>
 </html>`
@@ -2265,6 +2338,30 @@ func handleRestoreFromTrash(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/scripts/trash", http.StatusFound)
 }
 
+// handleBulkRestore brings several trashed scripts back at once (checkboxes
+// + "Restore selected" on the trash page). Comma-separated ids, owner + CSRF.
+func handleBulkRestore(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		renderError(w, http.StatusForbidden, "Invalid CSRF token")
+		return
+	}
+	ids := []int64{}
+	for _, part := range strings.Split(r.FormValue("ids"), ",") {
+		if id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	if err := store.RestoreScripts(s.UserID, ids); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to restore: "+err.Error())
+		return
+	}
+	http.Redirect(w, r, "/scripts/trash", http.StatusFound)
+}
+
 // handlePurgeScript permanently deletes a trashed script. This is the one
 // irreversible action in the app — double confirmation happens client-side.
 func handlePurgeScript(w http.ResponseWriter, r *http.Request) {
@@ -2588,6 +2685,77 @@ func handleExportAccount(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", `attachment; filename="scriptwriter-export.json"`)
+	json.NewEncoder(w).Encode(out)
+}
+
+// handleExportScriptJSON downloads one script (metadata + content + version
+// history) as JSON — the single-script backup, complementing the whole-account
+// export.
+func handleExportScriptJSON(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	sc, err := store.GetScript(s.UserID, id)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load script: "+err.Error())
+		return
+	}
+	if sc == nil {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+
+	type versionJSON struct {
+		ID        int64  `json:"id"`
+		CreatedAt string `json:"createdAt"`
+		Title     string `json:"title"`
+		Content   string `json:"content"`
+	}
+	out := struct {
+		ExportedAt string `json:"exportedAt"`
+		Script     struct {
+			ID        int64         `json:"id"`
+			Title     string        `json:"title"`
+			Logline   string        `json:"logline"`
+			Byline    string        `json:"byline"`
+			Contact   string        `json:"contact"`
+			WordGoal  int64         `json:"wordGoal"`
+			Content   string        `json:"content"`
+			CreatedAt string        `json:"createdAt"`
+			UpdatedAt string        `json:"updatedAt"`
+			Versions  []versionJSON `json:"versions"`
+		} `json:"script"`
+	}{}
+	out.ExportedAt = time.Now().UTC().Format(time.RFC3339)
+	out.Script.ID = sc.ID
+	out.Script.Title = sc.Title
+	out.Script.Logline = sc.Logline
+	out.Script.Byline = sc.Byline
+	out.Script.Contact = sc.Contact
+	out.Script.WordGoal = sc.WordGoal
+	out.Script.Content = sc.Content
+	out.Script.CreatedAt = sc.CreatedAt.Format(time.RFC3339)
+	out.Script.UpdatedAt = sc.UpdatedAt.Format(time.RFC3339)
+	versions, err := store.ListVersions(s.UserID, sc.ID)
+	if err == nil {
+		for _, v := range versions {
+			out.Script.Versions = append(out.Script.Versions, versionJSON{
+				ID:        v.ID,
+				CreatedAt: v.CreatedAt.Format(time.RFC3339),
+				Title:     v.Title,
+				Content:   v.Content,
+			})
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.json"`, slugify(sc.Title)))
 	json.NewEncoder(w).Encode(out)
 }
 
@@ -2969,7 +3137,23 @@ func handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 // not reachable by crawlers anyway, so the file is minimal and honest.
 func handleRobots(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Write([]byte("User-agent: *\nDisallow: /scripts\nDisallow: /auth\n\nSitemap: /\n"))
+	w.Write([]byte("User-agent: *\nDisallow: /scripts\nDisallow: /auth\n\nSitemap: " + shareBaseURL(r) + "/sitemap.xml\n"))
+}
+
+// handleSitemap lists the public, indexable pages. Everything under /scripts
+// and /share requires login or a capability token, so it is deliberately
+// absent — there is nothing to index there.
+func handleSitemap(w http.ResponseWriter, r *http.Request) {
+	base := shareBaseURL(r)
+	w.Header().Set("Content-Type", "application/xml")
+	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>` + base + `/</loc></url>
+  <url><loc>` + base + `/login</loc></url>
+  <url><loc>` + base + `/privacy</loc></url>
+  <url><loc>` + base + `/terms</loc></url>
+</urlset>
+`))
 }
 
 // handleFavicon serves a tiny inline SVG (a film clapperboard) so the browser
@@ -3281,6 +3465,7 @@ func newMux() http.Handler {
 	mux.HandleFunc("GET /healthz", handleHealth)
 	mux.HandleFunc("GET /favicon.svg", handleFavicon)
 	mux.HandleFunc("GET /robots.txt", handleRobots)
+	mux.HandleFunc("GET /sitemap.xml", handleSitemap)
 	mux.HandleFunc("GET /login", limitLogin(handleLogin))
 	mux.HandleFunc("GET /auth/callback", limitLogin(handleCallback))
 	mux.HandleFunc("GET /account", handleAccountPage)
@@ -3301,11 +3486,13 @@ func newMux() http.Handler {
 	mux.HandleFunc("GET /scripts/{id}/export/fountain", handleExportFountain)
 	mux.HandleFunc("GET /scripts/{id}/export/fdx", handleExportFDX)
 	mux.HandleFunc("GET /scripts/{id}/export/html", handleExportHTML)
+	mux.HandleFunc("GET /scripts/{id}/export/json", handleExportScriptJSON)
 	mux.HandleFunc("GET /scripts/export-all", handleExportAll)
 	mux.HandleFunc("GET /scripts/export-account", handleExportAccount)
 	mux.HandleFunc("GET /scripts/search", handleSearch)
 	mux.HandleFunc("GET /scripts/trash", handleTrashList)
 	mux.HandleFunc("POST /scripts/{id}/restore", handleRestoreFromTrash)
+	mux.HandleFunc("POST /scripts/bulk-restore", handleBulkRestore)
 	mux.HandleFunc("POST /scripts/{id}/purge", handlePurgeScript)
 	mux.HandleFunc("POST /scripts/trash/empty", handleEmptyTrash)
 	mux.HandleFunc("POST /scripts/{id}/share", handleShareCreate)

@@ -119,6 +119,7 @@ routing. The canonical table:
 | GET    | `/scripts/{id}/export/fountain`  | `handleExportFountain`  |
 | GET    | `/scripts/{id}/export/fdx`       | `handleExportFDX`       |
 | GET    | `/scripts/{id}/export/html`      | `handleExportHTML`      |
+| GET    | `/scripts/{id}/export/json`      | `handleExportScriptJSON`|
 | GET    | `/scripts/export-all`            | `handleExportAll`       |
 | GET    | `/scripts/export-account`        | `handleExportAccount`   |
 | POST   | `/scripts/{id}/share`            | `handleShareCreate`     |
@@ -127,6 +128,7 @@ routing. The canonical table:
 | POST   | `/scripts/{id}/restore/{version}`| `handleRestore`         |
 | GET    | `/scripts/trash`                 | `handleTrashList`       |
 | POST   | `/scripts/{id}/restore`          | `handleRestoreFromTrash`|
+| POST   | `/scripts/bulk-restore`          | `handleBulkRestore`     |
 | POST   | `/scripts/{id}/purge`            | `handlePurgeScript`     |
 | POST   | `/scripts/bulk-delete`           | `handleBulkDelete`      |
 | POST   | `/scripts/trash/empty`           | `handleEmptyTrash`      |
@@ -134,7 +136,7 @@ routing. The canonical table:
 | GET    | `/share/{token}`                 | `limitShare(handleSharePage)` |
 | GET    | `/share/{token}/download`        | `limitShare(handleShareDownload)` |
 | GET    | `/share/{token}/download/pdf`    | `limitShare(handleSharePDF)` |
-| GET    | `/favicon.svg`, `/robots.txt`    | `handleFavicon` / `handleRobots` |
+| GET    | `/favicon.svg`, `/robots.txt`, `/sitemap.xml` | `handleFavicon` / `handleRobots` / `handleSitemap` |
 
 Rules:
 

@@ -109,12 +109,14 @@ go vet ./...
 | GET | `/scripts/{id}/export/fountain` | `handleExportFountain` | required + owner |
 | GET | `/scripts/{id}/export/fdx` | `handleExportFDX` | required + owner (Final Draft XML) |
 | GET | `/scripts/{id}/export/html` | `handleExportHTML` | required + owner (self-contained HTML) |
+| GET | `/scripts/{id}/export/json` | `handleExportScriptJSON` | required + owner (single-script JSON backup: meta + content + versions) |
 | GET | `/scripts/export-all` | `handleExportAll` | required (zip of all scripts) |
 | GET | `/scripts/export-account` | `handleExportAccount` | required (full JSON export: profile + scripts + versions) |
 | GET | `/scripts/trash` | `handleTrashList` | required (soft-deleted scripts) |
 | GET | `/account` | `handleAccountPage` | required (profile + delete form) |
 | POST | `/account/delete` | `handleAccountDelete` | required + CSRF + `confirm=DELETE` |
 | POST | `/scripts/{id}/restore` | `handleRestoreFromTrash` | required + owner + CSRF |
+| POST | `/scripts/bulk-restore` | `handleBulkRestore` | required + CSRF (comma-separated ids out of trash) |
 | POST | `/scripts/{id}/purge` | `handlePurgeScript` | required + owner + CSRF (irreversible) |
 | POST | `/scripts/bulk-delete` | `handleBulkDelete` | required + CSRF (comma-separated ids → trash) |
 | POST | `/scripts/trash/empty` | `handleEmptyTrash` | required + CSRF (purge all trash, irreversible) |
@@ -127,6 +129,7 @@ go vet ./...
 | GET | `/share/{token}/download` | `limitShare(handleShareDownload)` | public (token is the capability, per-IP limited) |
 | GET | `/share/{token}/download/pdf` | `limitShare(handleSharePDF)` | public (PDF, token is the capability) |
 | POST | `/account/logout-everywhere` | `handleLogoutEverywhere` | required + CSRF (bumps `sess_version`, invalidates all sessions) |
+| GET | `/sitemap.xml` | `handleSitemap` | public (indexable pages only) |
 
 "required + owner" means: no session → 302 to `/`; session but not the
 script's owner → 404.
@@ -303,6 +306,17 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
     `/healthz` (DB-reachable check), so orchestrators get liveness and
     readiness from one endpoint; `make check` is the local build+vet+test
     gate.
+8x. **The sitemap is deliberately small.** Only `/`, `/login`, `/privacy`,
+    `/terms` are indexable; `/scripts/*` needs a login and `/share/*` is
+    gated by a capability token, so listing them would leak nothing and
+    invite crawling. robots.txt points at the sitemap.
+8y. **Every export level exists.** Whole account (`export-account`), whole
+    library (`export-all`), one script (`export/json` — meta + content +
+    version history), and plain views (.txt / Fountain / FDX / HTML / PDF).
+    Vow #9 (nothing locked in) is met at every granularity.
+8z. **Rate-limit pages are branded, not bare.** The limiters render the
+    themed error template with a real 429 (and the X-RateLimit headers), so
+    a throttled user gets an explanation, not a plain text wall.
 9. **Ads behind an env flag.** `ADSENSE_CLIENT` set → real AdSense auto-ad
    tags in every slot; unset → the "your ad here" placeholder. The user
    supplies real ad unit ids.

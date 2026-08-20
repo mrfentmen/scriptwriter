@@ -117,7 +117,7 @@ func rateLimited(next http.HandlerFunc) http.HandlerFunc {
 		s := getSession(r)
 		if s != nil && s.UserID > 0 && !saveRateLimiter.allow(s.UserID) {
 			writeRateHeaders(w, saveRateLimiter.limit, 0)
-			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
+			renderError(w, http.StatusTooManyRequests, "Too many saves right now — slow down for a minute and try again.")
 			return
 		}
 		next(w, r)
@@ -156,7 +156,7 @@ func limitShare(next http.HandlerFunc) http.HandlerFunc {
 		allowed := shareRateLimiter.allow(ipKey(r))
 		writeRateHeaders(w, shareRateLimiter.limit, shareRateLimiter.remaining(ipKey(r), allowed))
 		if !allowed {
-			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
+			renderError(w, http.StatusTooManyRequests, "Too many requests from this connection — please slow down.")
 			return
 		}
 		next(w, r)
@@ -169,7 +169,7 @@ func limitLogin(next http.HandlerFunc) http.HandlerFunc {
 		allowed := loginRateLimiter.allow(ipKey(r))
 		writeRateHeaders(w, loginRateLimiter.limit, loginRateLimiter.remaining(ipKey(r), allowed))
 		if !allowed {
-			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
+			renderError(w, http.StatusTooManyRequests, "Too many login attempts — please wait a minute and try again.")
 			return
 		}
 		next(w, r)

@@ -752,6 +752,54 @@ passes live with the new headers present. All verified live.
 
 ---
 
+## Task 22 — Deployability, backups, and polish [DONE]
+
+**Purpose.** Hand a deployer everything they need to go live, and close the
+last small gaps: per-script backups, a search-engine story, bulk recovery
+from the trash, writing analytics, and friendlier rate-limit pages.
+
+**Scope.**
+- **CI hardening.** The test job runs `go test -race -count=1 ./...`; a new
+  `smoke` job builds the binary, boots it with a throwaway secret, and runs
+  `scripts/smoke.sh` against the live instance — CI now proves the server
+  starts and serves correctly, not just that the unit tests pass.
+- **Deploy bundle.** `deploy/scriptwriter.service` (hardened systemd unit:
+  `NoNewPrivileges`, `ProtectSystem=strict` with the DB dir writable),
+  `deploy/Caddyfile` (automatic HTTPS reverse proxy), and `deploy/README.md`
+  (both bare-binary and Docker paths, env file, backups cron, upgrade
+  steps).
+- **Single-script JSON backup.** `GET /scripts/{id}/export/json` downloads
+  one script — metadata + content + full version history — as a JSON
+  attachment (`Backup (.json)` button in the workspace). Owner-gated like
+  every other export.
+- **Sitemap + robots.** `GET /sitemap.xml` lists the public, indexable
+  pages (`/`, `/login`, `/privacy`, `/terms`); `/robots.txt` now points at
+  it. Everything under `/scripts` and `/share` stays unlisted — login or a
+  capability token gates it.
+- **Bulk restore.** The trash page gains row checkboxes + select-all and a
+  "Restore selected" form posting to `POST /scripts/bulk-restore` (comma-
+  separated ids, owner + CSRF) — the mirror of the list page's bulk delete.
+- **7-day writing trend.** The Stats panel renders a bar chart of the last
+  7 days from the existing `sw:daily` localStorage tracker (proportional
+  bars, min-height for light days, MM-DD labels). Pure client-side, zero
+  network.
+- **Panel accessibility.** The share, history, and stats panels are now
+  `role="dialog"` with a label, the close control receives focus on open,
+  focus returns to the opening button on close, and Esc closes any panel.
+- **Branded 429 pages.** The save/share/login rate limiters render the
+  themed error page (real 429 status) instead of a bare text response.
+- **Workspace Duplicate** was already present from the list page era —
+  verified, no change needed.
+
+**Acceptance criteria.** `TestSingleScriptJSONExportAndSitemap` (export
+content + non-owner 404 + sitemap/robots), `TestBulkRestoreFromTrash`
+(batch restore returns all three scripts), and `TestBranded429` (30
+allowed, 31st is a branded 429 with 0 remaining) are green; the full suite
+is stable across repeated runs; the live smoke still passes with the new
+routes. All verified live.
+
+---
+
 ## Definition of done for the whole effort
 
 Every [PENDING] task above is checked off, `go test ./...` is green in CI,

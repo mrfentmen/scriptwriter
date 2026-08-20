@@ -175,6 +175,16 @@ and export to .txt to continue in a text file."
     the access log. The Docker image ships a HEALTHCHECK against
     `/healthz` and `make check` gates build+vet+test locally.
 
+9i. **Deployability, backups, polish — DONE.** CI now runs the race
+    detector and boots the real binary to run the smoke script; the repo
+    ships a hardened systemd unit, a Caddyfile, and a deploy README for
+    both bare-binary and Docker paths. Each script can be backed up alone
+    as JSON (meta + content + history), the trash gained bulk restore to
+    mirror bulk delete, a sitemap lists the public pages (robots.txt
+    points at it), the Stats panel shows a 7-day writing trend, the
+    overlay panels are keyboard/screen-reader friendly (focus + Esc), and
+    rate-limit hits render the branded error page instead of plain text.
+
 ## Phase 3 — Monetization and scale
 
 10. **Ads — DONE (scaffolding).** Every slot renders a real AdSense auto-ad
