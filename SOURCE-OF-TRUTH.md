@@ -50,8 +50,9 @@ go run .
 Without `SCRIPTWRITER_SESSION_SECRET` the server refuses to start — that is
 deliberate (see VOWS #4). Missing OAuth env vars print a warning at startup
 and fail at login time. The app expects to sit behind a TLS-terminating
-reverse proxy (nginx / Caddy / Cloudflare) because session cookies are
-`Secure`.
+reverse proxy (nginx / Caddy / Cloudflare); cookies are `Secure` there (via
+`X-Forwarded-Proto`) and non-Secure over plain http so localhost login
+works too.
 
 ### Docker
 
@@ -208,7 +209,11 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
    plus a per-session CSRF token.** Strict same-site blocks the classic
    cross-site POST; the token (header or JSON body for save, `_csrf` form
    field for delete/duplicate, compared with `hmac.Equal`) is
-   defense-in-depth.
+   defense-in-depth. The `Secure` flag is set by `isHTTPS(r)` (direct TLS or
+   `X-Forwarded-Proto: https`), not hardcoded: browsers silently drop
+   `Secure` cookies on plain http, which broke the OAuth state round-trip
+   on localhost. Behind Caddy (TLS) everything stays `Secure`; over
+   `http://localhost` the cookies work so login completes.
 8. **OAuth state in the database.** Login state lives in `oauth_state` with
    a 15-minute TTL; `ConsumeOAuthState` is one atomic DELETE (existence +
    freshness + single-use claim in a single statement). In-flight logins

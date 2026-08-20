@@ -1482,6 +1482,39 @@ func TestRequestIDAndRateHeaders(t *testing.T) {
 
 // TestOAuthDeniedError verifies a Google error callback renders a friendly
 // page instead of trying to exchange a code that doesn't exist.
+// TestCookieSecureFlag proves the session and OAuth-state cookies are NOT
+// marked Secure over plain http (browsers silently drop Secure cookies on
+// http://localhost, which broke the OAuth state round-trip) but ARE Secure
+// over https or behind a TLS-terminating proxy.
+func TestCookieSecureFlag(t *testing.T) {
+	// Plain http: cookies must be set without Secure.
+	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("login: expected redirect, got %d", rec.Code)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Secure {
+			t.Errorf("cookie %q must NOT be Secure over http", c.Name)
+		}
+	}
+
+	// Behind a TLS-terminating proxy: cookies must be Secure.
+	req = httptest.NewRequest(http.MethodGet, "/login", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("login (https): expected redirect, got %d", rec.Code)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if !c.Secure {
+			t.Errorf("cookie %q must be Secure behind TLS proxy", c.Name)
+		}
+	}
+}
+
 func TestOAuthDeniedError(t *testing.T) {
 	// Mint a real state so the callback path is realistic.
 	state := generateOAuthState()

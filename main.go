@@ -1903,7 +1903,7 @@ func ensureCSRFToken(sess *sessionData) {
 	}
 }
 
-func setSessionCookie(w http.ResponseWriter, sess *sessionData) {
+func setSessionCookie(w http.ResponseWriter, r *http.Request, sess *sessionData) {
 	ensureCSRFToken(sess)
 	jsonData, _ := json.Marshal(sess)
 	encoded := base64.URLEncoding.EncodeToString(jsonData)
@@ -1914,7 +1914,7 @@ func setSessionCookie(w http.ResponseWriter, sess *sessionData) {
 		Value:    cookieValue,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   30 * 24 * 60 * 60, // 30 days of session
 	})
@@ -1936,13 +1936,13 @@ func getSession(r *http.Request) *sessionData {
 	return &s
 }
 
-func clearSessionCookie(w http.ResponseWriter) {
+func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   -1,
 	})
@@ -1962,7 +1962,7 @@ func requireUser(w http.ResponseWriter, r *http.Request) *sessionData {
 	u, err := store.GetUser(s.UserID)
 	if err != nil || u == nil || u.SessVersion != s.SessVersion {
 		// Unknown user (account deleted) or a stale session version.
-		clearSessionCookie(w)
+		clearSessionCookie(w, r)
 		http.Redirect(w, r, "/", http.StatusFound)
 		return nil
 	}
@@ -2000,7 +2000,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		Value:    state,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteStrictMode,
 	})
 	url := oauthConfig.AuthCodeURL(state, oauth2.AccessTypeOffline)
@@ -2081,7 +2081,7 @@ func handleCallback(w http.ResponseWriter, r *http.Request) {
 	if u, err := store.GetUser(userID); err == nil && u != nil {
 		sv = u.SessVersion
 	}
-	setSessionCookie(w, &sessionData{UserID: userID, UserName: userInfo.Name, SessVersion: sv})
+	setSessionCookie(w, r, &sessionData{UserID: userID, UserName: userInfo.Name, SessVersion: sv})
 
 	redirectURL := os.Getenv("GOOGLE_OAUTH_REDIRECT_WORKSPACE")
 	if redirectURL == "" {
@@ -2871,10 +2871,19 @@ func handleExportScriptJSON(w http.ResponseWriter, r *http.Request) {
 // TLS-terminating proxy's X-Forwarded-Proto.
 func shareBaseURL(r *http.Request) string {
 	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+	if isHTTPS(r) {
 		scheme = "https"
 	}
 	return scheme + "://" + r.Host
+}
+
+// isHTTPS reports whether the request arrived over TLS — either directly or
+// through a TLS-terminating proxy that sets X-Forwarded-Proto. Cookies use it
+// for the Secure flag: Secure cookies are required in production (Caddy
+// terminates TLS) but are silently dropped by browsers over plain http, which
+// would break localhost development and the OAuth state round-trip.
+func isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 }
 
 // handleShareCreate generates (or returns the existing) share token and
@@ -3164,7 +3173,7 @@ func handleExportFountain(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleLogout(w http.ResponseWriter, r *http.Request) {
-	clearSessionCookie(w)
+	clearSessionCookie(w, r)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -3183,7 +3192,7 @@ func handleLogoutEverywhere(w http.ResponseWriter, r *http.Request) {
 		renderError(w, http.StatusInternalServerError, "Failed to log out everywhere: "+err.Error())
 		return
 	}
-	clearSessionCookie(w)
+	clearSessionCookie(w, r)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -3238,7 +3247,7 @@ func handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 		renderError(w, http.StatusInternalServerError, "Failed to delete account: "+err.Error())
 		return
 	}
-	clearSessionCookie(w)
+	clearSessionCookie(w, r)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
