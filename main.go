@@ -12,20 +12,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"syscall"
+	"text/template"
 	"time"
 
 	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/google"
 )
 
 const (
@@ -40,10 +38,11 @@ var sessionSecret string
 // store is the persistence layer, set by main() and tests.
 var store *Store
 
+// initOAuthConfig builds the Google OAuth config from the environment.
 func initOAuthConfig() *oauth2.Config {
-	clientID := os.Getenv("GOOGLE_OAUTH_CLIENT_ID")
-	clientSecret := os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET")
-	redirectURL := os.Getenv("GOOGLE_OAUTH_REDIRECT_URL")
+	clientID := getenv("GOOGLE_OAUTH_CLIENT_ID")
+	clientSecret := getenv("GOOGLE_OAUTH_CLIENT_SECRET")
+	redirectURL := getenv("GOOGLE_OAUTH_REDIRECT_URL")
 
 	if clientID == "" || clientSecret == "" || redirectURL == "" {
 		fmt.Fprintf(os.Stderr, "WARNING: Google OAuth env vars not fully set.\n")
@@ -54,11 +53,23 @@ func initOAuthConfig() *oauth2.Config {
 		ClientSecret: clientSecret,
 		RedirectURL:  redirectURL,
 		Scopes:       []string{"openid", "profile", "email"},
-		Endpoint:     google.Endpoint,
+		// Inline Google's well-known OAuth2 endpoint instead of importing
+		// golang.org/x/oauth2/google: that package pulls in the GCP metadata
+		// client, which cannot compile under TinyGo (the Workers build).
+		Endpoint: oauth2.Endpoint{
+			AuthURL:  "https://accounts.google.com/o/oauth2/auth",
+			TokenURL: "https://oauth2.googleapis.com/token",
+		},
 	}
 }
 
-var oauthConfig = initOAuthConfig()
+// oauthConfig returns the Google OAuth config. It is lazy (not a package var)
+// because on Workers environment variables only exist inside a request's
+// runtime context, so reading them at package-init time would return empty
+// strings. Native builds could cache it, but building per login is cheap.
+func oauthConfig() *oauth2.Config {
+	return initOAuthConfig()
+}
 
 // sessionData carries identity plus a per-session CSRF token. Script content
 // lives in the database, never in the cookie.
@@ -76,17 +87,17 @@ type sessionData struct {
 
 // adSlotHTML is the custom creative shown in every ad slot — the site's own
 // banner ("your ad here" with a mailto link), never a third-party ad tag.
-// The user explicitly chose custom banners over Google AdSense.
-var adSlotHTML = template.HTML(`Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a>`)
+// The user explicitly chose custom banners over Google AdSense. It is trusted
+// static markup (no user input), so it is inserted into templates raw.
+var adSlotHTML = `Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a>`
 
 // cornerAdsHTML renders four fixed-position ad banners pinned to the page
 // corners, reusing the same creative as the in-flow ad slots. One source of
 // truth for the contact email keeps every page consistent.
-var cornerAdsHTML = template.HTML(
-	`<div class="ad-corner ad-corner-tl">` + string(adSlotHTML) + `</div>` +
-		`<div class="ad-corner ad-corner-tr">` + string(adSlotHTML) + `</div>` +
-		`<div class="ad-corner ad-corner-bl">` + string(adSlotHTML) + `</div>` +
-		`<div class="ad-corner ad-corner-br">` + string(adSlotHTML) + `</div>`)
+var cornerAdsHTML = `<div class="ad-corner ad-corner-tl">` + adSlotHTML + `</div>` +
+	`<div class="ad-corner ad-corner-tr">` + adSlotHTML + `</div>` +
+	`<div class="ad-corner ad-corner-bl">` + adSlotHTML + `</div>` +
+	`<div class="ad-corner ad-corner-br">` + adSlotHTML + `</div>`
 
 // WorkspaceData is the model for the script editing page.
 type WorkspaceData struct {
@@ -95,8 +106,9 @@ type WorkspaceData struct {
 	CSRFToken         string
 	ServerUpdatedAtMs int64  // server's last-save time (ms epoch), for local-cache reconciliation
 	DownloadName      string // slugified .txt filename, reused by the offline download fallback
-	AdSlots           map[string]template.HTML
-	CornerAds         template.HTML
+	AdSlot            string // in-flow ad banner creative (trusted static markup)
+	AdInterstitial    string // interstitial ad creative (trusted static markup)
+	CornerAds         string
 }
 
 // ListData is the model for the "My Scripts" page.
@@ -104,24 +116,25 @@ type ListData struct {
 	UserName    string
 	CSRFToken   string
 	Scripts     []Script
-	ScriptsJSON template.JS // embedded list cache for offline fallback
-	AdSlot      template.HTML
-	CornerAds   template.HTML
+	ScriptsJSON string // embedded list cache for offline fallback (pre-encoded JSON)
+	AdSlot      string
+	CornerAds   string
 }
 
 // PageData is the minimal model for public pages (login, legal).
 type PageData struct {
-	AdSlot    template.HTML
-	CornerAds template.HTML
+	AdSlot    string
+	CornerAds string
 }
 
 // TrashData is the model for the trash page (soft-deleted scripts).
 type TrashData struct {
-	UserName  string
-	CSRFToken string
-	Scripts   []Script
-	AdSlot    template.HTML
-	CornerAds template.HTML
+	UserName    string
+	CSRFToken   string
+	Scripts     []Script
+	ScriptCount int
+	AdSlot      string
+	CornerAds   string
 }
 
 // AccountData is the model for the account management page.
@@ -130,8 +143,8 @@ type AccountData struct {
 	Email       string
 	ScriptCount int
 	CSRFToken   string
-	AdSlot      template.HTML
-	CornerAds   template.HTML
+	AdSlot      string
+	CornerAds   string
 }
 
 var workspaceHTML = `<!doctype html>
@@ -323,7 +336,7 @@ var workspaceHTML = `<!doctype html>
 		<button type="button" class="btn btn-danger" id="share-revoke">Stop sharing</button>
 		<button type="button" class="btn" id="share-close">Close</button>
 	</div>
-	<div class="ad-banner" id="ad-banner">{{index .AdSlots "ad-banner"}}</div>
+	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
 	{{.CornerAds}}
 	<div id="print-zone">
 	<div class="editor-wrap">
@@ -332,7 +345,7 @@ var workspaceHTML = `<!doctype html>
 	</div>
 	<div class="formatted-view" id="formatted-view" hidden></div>
 	</div>
-	<div class="ad-interstitial" id="ad-interstitial">{{index .AdSlots "ad-interstitial"}}</div>
+	<div class="ad-interstitial" id="ad-interstitial">{{.AdInterstitial}}</div>
 	<div class="footer"><span id="word-count" class="word-count"></span><span id="goal-area" style="display:none"> &middot; <span class="goal-bar"><span class="fill" id="goal-fill"></span></span> <span id="goal-label"></span></span> &middot; <span id="today-words" class="word-count"></span> &middot; <span id="streak" class="word-count"></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
 	<script>
 		var SAMPLE_SCREENPLAY = "FADE IN:\n\nINT. COFFEE SHOP - DAY\n\nA quiet corner table. Morning light through the window.\n\nJULIA (20s)\nLattes have gotten expensive.\n\nSAM (20s)\nEverything has.\n\nJulia slides a notebook across the table. SAM picks it up.\n\nSAM\nIs this the whole script?\n\nJULIA\nIt's a start.\n\nEXT. COFFEE SHOP - CONTINUOUS\n\nThe street is waking up. Julia drains her cup and stands.\n\nJULIA\nFinish it with me.\n\nFADE OUT.";
@@ -343,8 +356,8 @@ var workspaceHTML = `<!doctype html>
 			var downloadLink = document.getElementById('download-link');
 			var scriptId = {{.Script.ID -}};
 			var serverTs = {{.ServerUpdatedAtMs -}};  // ms epoch of the server's last save
-			var downloadName = {{.DownloadName -}};
-			var csrfToken = {{.CSRFToken -}};
+			var downloadName = "{{.DownloadName}}";
+			var csrfToken = "{{.CSRFToken}}";
 			var saveTimer = null;
 			var LS_KEY = 'sw:script:' + scriptId;
 			var LIST_KEY = 'sw:scripts-list';
@@ -1500,10 +1513,10 @@ var scriptsListHTML = `<!doctype html>
 		<thead><tr><th><input type="checkbox" id="select-all" aria-label="Select all"></th><th>Title</th><th>Updated</th><th>Actions</th></tr></thead>
 		<tbody>
 		{{range .Scripts}}
-			<tr data-title="{{.Title}}" data-updated="{{.UpdatedAt.Unix}}" data-id="{{.ID}}">
+			<tr data-title="{{.Title}}" data-updated="{{.UpdatedAtUnix}}" data-id="{{.ID}}">
 				<td><input type="checkbox" class="row-select" value="{{.ID}}" aria-label="Select {{.Title}}"></td>
 				<td><a href="/scripts/{{.ID}}">{{.Title}}</a>{{if .Logline}}<span class="logline">{{.Logline}}</span>{{end}}</td>
-				<td>{{.UpdatedAt.Format "Jan 02, 2006 15:04"}}</td>
+				<td>{{.UpdatedAtStr}}</td>
 				<td>
 					<a href="/scripts/{{.ID}}/download" class="btn">Download .txt</a>
 					<form method="POST" action="/scripts/{{.ID}}/duplicate" style="display:inline">
@@ -1741,9 +1754,9 @@ var trashHTML = `<!doctype html>
 	{{.CornerAds}}
 	<p class="note" id="main">Deleted scripts stay here until you restore them or delete them permanently. Version history is preserved.</p>
 	{{if .Scripts}}
-	<form method="POST" action="/scripts/trash/empty" style="margin-bottom:1rem" data-confirm="Permanently delete ALL {{len .Scripts}} trashed scripts? This cannot be undone.">
+	<form method="POST" action="/scripts/trash/empty" style="margin-bottom:1rem" data-confirm="Permanently delete ALL {{.ScriptCount}} trashed scripts? This cannot be undone.">
 		<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-		<button type="submit" class="btn btn-danger">Empty trash ({{len .Scripts}})</button>
+		<button type="submit" class="btn btn-danger">Empty trash ({{.ScriptCount}})</button>
 	</form>
 	<form method="POST" action="/scripts/bulk-restore" id="bulk-restore-form" style="margin-bottom:1rem">
 		<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
@@ -1757,7 +1770,7 @@ var trashHTML = `<!doctype html>
 			<tr>
 				<td><input type="checkbox" class="trash-select" value="{{.ID}}" aria-label="Select {{.Title}}"></td>
 				<td>{{.Title}}</td>
-				<td>{{.UpdatedAt.Format "Jan 02, 2006 15:04"}}</td>
+				<td>{{.UpdatedAtStr}}</td>
 				<td>
 					<form method="POST" action="/scripts/{{.ID}}/restore" style="display:inline">
 						<input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
@@ -1986,7 +1999,9 @@ func renderLogin(w http.ResponseWriter) {
 
 // renderError writes a small branded error page instead of a bare text blob,
 // so a 404/500 keeps the site's look and always offers a way back. The
-// message is escaped by html/template's auto-escaping when executed.
+// message may include user-influenced strings (e.g. error messages), so it is
+// HTML-escaped here: the Workers build (TinyGo) cannot run html/template's
+// auto-escaper, so escaping happens in Go.
 func renderError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	title := http.StatusText(status)
@@ -1994,7 +2009,7 @@ func renderError(w http.ResponseWriter, status int, msg string) {
 		title = "Error"
 	}
 	w.WriteHeader(status)
-	errorTmpl.Execute(w, errorData{Status: status, Title: title, Message: msg, CornerAds: cornerAdsHTML})
+	errorTmpl.Execute(w, errorData{Status: status, Title: title, Message: html.EscapeString(msg), CornerAds: cornerAdsHTML})
 }
 
 // errorData is the model for the branded error page.
@@ -2002,7 +2017,7 @@ type errorData struct {
 	Status    int
 	Title     string
 	Message   string
-	CornerAds template.HTML
+	CornerAds string
 }
 
 var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
@@ -2075,8 +2090,19 @@ func generateOAuthState() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// signingKey returns the cookie-signing secret. Native builds set sessionSecret
+// in run() before serving; the Workers build has no run(), so it falls back to
+// the environment (readable inside a request, where the runtime context lives).
+// Keeping this lazy means session cookies stay valid in both deployments.
+func signingKey() []byte {
+	if sessionSecret != "" {
+		return []byte(sessionSecret)
+	}
+	return []byte(getenv("SCRIPTWRITER_SESSION_SECRET"))
+}
+
 func sessionSign(data []byte) string {
-	mac := hmac.New(sha256.New, []byte(sessionSecret))
+	mac := hmac.New(sha256.New, signingKey())
 	mac.Write(data)
 	return hex.EncodeToString(mac.Sum(nil))
 }
@@ -2207,7 +2233,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteStrictMode,
 	})
-	url := oauthConfig.AuthCodeURL(state, oauth2.AccessTypeOffline)
+	url := oauthConfig().AuthCodeURL(state, oauth2.AccessTypeOffline)
 	http.Redirect(w, r, url, http.StatusFound)
 }
 
@@ -2238,13 +2264,17 @@ func handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := oauthConfig.Exchange(r.Context(), r.URL.Query().Get("code"))
+	// The oauth2 package reads oauth2.HTTPClient from the context. On the
+	// Workers build that client is backed by the JS fetch transport (Go cannot
+	// dial TCP in wasm); native builds use http.DefaultClient.
+	oauthCtx := context.WithValue(r.Context(), oauth2.HTTPClient, oauthHTTPClient())
+	token, err := oauthConfig().Exchange(oauthCtx, r.URL.Query().Get("code"))
 	if err != nil {
 		renderError(w, http.StatusInternalServerError, "Failed to exchange token: "+err.Error())
 		return
 	}
 
-	client := oauth2.NewClient(r.Context(), oauth2.StaticTokenSource(token))
+	client := oauth2.NewClient(oauthCtx, oauth2.StaticTokenSource(token))
 	resp, err := client.Get("https://www.googleapis.com/oauth2/v2/userinfo")
 	if err != nil {
 		renderError(w, http.StatusInternalServerError, "Failed to get userinfo: "+err.Error())
@@ -2287,7 +2317,7 @@ func handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	setSessionCookie(w, r, &sessionData{UserID: userID, UserName: userInfo.Name, SessVersion: sv})
 
-	redirectURL := os.Getenv("GOOGLE_OAUTH_REDIRECT_WORKSPACE")
+	redirectURL := getenv("GOOGLE_OAUTH_REDIRECT_WORKSPACE")
 	if redirectURL == "" {
 		redirectURL = "/scripts"
 	}
@@ -2304,16 +2334,17 @@ func handleScriptsList(w http.ResponseWriter, r *http.Request) {
 		renderError(w, http.StatusInternalServerError, "Failed to load scripts: "+err.Error())
 		return
 	}
+	decorateScripts(scripts)
 	encoded, err := json.Marshal(scripts)
 	if err != nil {
 		renderError(w, http.StatusInternalServerError, "Failed to encode scripts")
 		return
 	}
 	data := ListData{
-		UserName:    s.UserName,
+		UserName:    html.EscapeString(s.UserName),
 		CSRFToken:   s.CSRFToken,
-		Scripts:     scripts,
-		ScriptsJSON: template.JS(encoded),
+		Scripts:     escapeScriptsForHTML(scripts),
+		ScriptsJSON: string(encoded),
 		AdSlot:      adSlotHTML,
 		CornerAds:   cornerAdsHTML,
 	}
@@ -2501,17 +2532,25 @@ func handleWorkspace(w http.ResponseWriter, r *http.Request) {
 	if ts.IsZero() {
 		ts = time.Now()
 	}
+	// The workspace template renders user-controlled fields (title, logline,
+	// byline, contact, content) into HTML attributes, a textarea, and a title
+	// tag. TinyGo (the Workers build) cannot run html/template's auto-escaper,
+	// so escape here — on a copy, leaving the stored script untouched.
+	sc := *script
+	sc.Title = html.EscapeString(script.Title)
+	sc.Logline = html.EscapeString(script.Logline)
+	sc.Byline = html.EscapeString(script.Byline)
+	sc.Contact = html.EscapeString(script.Contact)
+	sc.Content = html.EscapeString(script.Content)
 	data := WorkspaceData{
-		UserName:          s.UserName,
-		Script:            script,
+		UserName:          html.EscapeString(s.UserName),
+		Script:            &sc,
 		CSRFToken:         s.CSRFToken,
 		ServerUpdatedAtMs: ts.UnixMilli(),
 		DownloadName:      slugify(script.Title) + ".txt",
+		AdSlot:            adSlotHTML,
+		AdInterstitial:    adSlotHTML,
 		CornerAds:         cornerAdsHTML,
-		AdSlots: map[string]template.HTML{
-			"ad-banner":       adSlotHTML,
-			"ad-interstitial": adSlotHTML,
-		},
 	}
 	w.Header().Set("Content-Type", "text/html")
 	workspaceTmpl.Execute(w, data)
@@ -2679,15 +2718,43 @@ func handleTrashList(w http.ResponseWriter, r *http.Request) {
 		renderError(w, http.StatusInternalServerError, "Failed to load trash: "+err.Error())
 		return
 	}
+	decorateScripts(trashed)
 	data := TrashData{
-		UserName:  s.UserName,
-		CSRFToken: s.CSRFToken,
-		Scripts:   trashed,
-		AdSlot:    adSlotHTML,
-		CornerAds: cornerAdsHTML,
+		UserName:    html.EscapeString(s.UserName),
+		CSRFToken:   s.CSRFToken,
+		Scripts:     escapeScriptsForHTML(trashed),
+		ScriptCount: len(trashed),
+		AdSlot:      adSlotHTML,
+		CornerAds:   cornerAdsHTML,
 	}
 	w.Header().Set("Content-Type", "text/html")
 	trashTmpl.Execute(w, data)
+}
+
+// escapeScriptsForHTML returns copies of the scripts with user-controlled text
+// fields HTML-escaped for template rendering. The Workers build (TinyGo)
+// cannot run html/template's auto-escaper, so escaping happens in Go before
+// Execute. The originals are left untouched so raw values can still be
+// JSON-encoded (the offline list cache).
+func escapeScriptsForHTML(scripts []Script) []Script {
+	out := make([]Script, len(scripts))
+	for i, s := range scripts {
+		out[i] = s
+		out[i].Title = html.EscapeString(s.Title)
+		out[i].Logline = html.EscapeString(s.Logline)
+	}
+	return out
+}
+
+// decorateScripts fills the display helpers (UpdatedAtUnix, UpdatedAtStr) that
+// templates use instead of calling time methods. TinyGo (the Workers wasm
+// build) cannot evaluate {{.UpdatedAt.Format "..."}} in html/template because
+// its reflect lacks NumOut, so formatting happens in Go.
+func decorateScripts(scripts []Script) {
+	for i := range scripts {
+		scripts[i].UpdatedAtUnix = scripts[i].UpdatedAt.Unix()
+		scripts[i].UpdatedAtStr = scripts[i].UpdatedAt.Format("Jan 02, 2006 15:04")
+	}
 }
 
 // handleSearch is the server-side search endpoint: it returns the matching
@@ -3226,7 +3293,11 @@ func shareBaseURL(r *http.Request) string {
 // terminates TLS) but are silently dropped by browsers over plain http, which
 // would break localhost development and the OAuth state round-trip.
 func isHTTPS(r *http.Request) bool {
-	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	// r.TLS covers direct TLS; X-Forwarded-Proto covers a TLS-terminating proxy
+	// (Caddy in production, Cloudflare in front of Render). On the Workers build
+	// neither is set — syumai parses the JS Request URL — so the https scheme
+	// on the parsed URL is the signal there.
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" || r.URL.Scheme == "https"
 }
 
 // handleShareCreate generates (or returns the existing) share token and
@@ -3320,13 +3391,17 @@ func handleSharePage(w http.ResponseWriter, r *http.Request) {
 	if metaDesc == "" {
 		metaDesc = "A screenplay shared on ScriptWriter."
 	}
+	// All share fields are user-controlled script content rendered into HTML
+	// (og tags, <pre> body) — escape here since TinyGo cannot run the
+	// auto-escaper. DownloadURL only embeds the token (safe charset), but it
+	// lives in an href attribute so it is escaped for consistency.
 	data := ShareData{
-		Title:           script.Title,
-		Byline:          script.Byline,
-		Logline:         script.Logline,
-		Formatted:       formatForTxt(script.Content),
-		DownloadURL:     "/share/" + token + "/download",
-		MetaDescription: metaDesc,
+		Title:           html.EscapeString(script.Title),
+		Byline:          html.EscapeString(script.Byline),
+		Logline:         html.EscapeString(script.Logline),
+		Formatted:       html.EscapeString(formatForTxt(script.Content)),
+		DownloadURL:     html.EscapeString("/share/" + token + "/download"),
+		MetaDescription: html.EscapeString(metaDesc),
 		CornerAds:       cornerAdsHTML,
 	}
 	w.Header().Set("Content-Type", "text/html")
@@ -3556,7 +3631,7 @@ func handleAccountPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := AccountData{
-		UserName:    s.UserName,
+		UserName:    html.EscapeString(s.UserName),
 		Email:       "",
 		ScriptCount: len(scripts),
 		CSRFToken:   s.CSRFToken,
@@ -3564,7 +3639,7 @@ func handleAccountPage(w http.ResponseWriter, r *http.Request) {
 		CornerAds:   cornerAdsHTML,
 	}
 	if user != nil {
-		data.Email = user.Email
+		data.Email = html.EscapeString(user.Email)
 	}
 	w.Header().Set("Content-Type", "text/html")
 	accountTmpl.Execute(w, data)
@@ -3668,6 +3743,8 @@ var legalPageTmpl = template.Must(template.New("legal").Parse(`<!doctype html>
 			}
 		}
 		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text); line-height: 1.6;}
+		.ad-banner {margin: 0 0 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
+		.ad-banner a {color: var(--accent);}
 		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
 		.ad-corner a {color: var(--accent);}
 		.ad-corner-tl {top: 4px; left: 4px;}
@@ -3692,6 +3769,7 @@ var legalPageTmpl = template.Must(template.New("legal").Parse(`<!doctype html>
 	</script>
 </head>
 <body>
+	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
 	{{.CornerAds}}
 	<div class="legal">
 		<h1>{{.Title}}</h1>
@@ -3704,11 +3782,12 @@ var legalPageTmpl = template.Must(template.New("legal").Parse(`<!doctype html>
 // LegalData is the model for the static privacy/terms pages.
 type LegalData struct {
 	Title     string
-	Body      template.HTML
-	CornerAds template.HTML
+	Body      string
+	AdSlot    string
+	CornerAds string
 }
 
-var privacyBody = template.HTML(`
+var privacyBody = `
 <p>Last updated: 2026-08-20. This page explains what ScriptWriter collects, why, and what happens to it.</p>
 <h2>What we store</h2>
 <p>To sign you in, we use Google OAuth. We store your Google account id, your name, and your email address so we can recognize you on your next visit. We store the screenplays you write — your title, logline, and script text — in our database so they survive across devices, and a copy in your browser's local storage so you can keep working offline.</p>
@@ -3720,9 +3799,9 @@ var privacyBody = template.HTML(`
 <p>You can delete any script from the My Scripts page. To delete your account and all data, email <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a>.</p>
 <h2>Security</h2>
 <p>Connections must use HTTPS; scripts are transmitted and stored as plain text within that protected connection. We back up the database, but you should export important scripts as .txt files — the export is designed to be a durable, portable copy.</p>
-<p>Questions: <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></p>`)
+<p>Questions: <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></p>`
 
-var termsBody = template.HTML(`
+var termsBody = `
 <p>Last updated: 2026-08-20. By using ScriptWriter you agree to these terms.</p>
 <h2>What ScriptWriter is</h2>
 <p>ScriptWriter is a tool for writing screenplays in plain text and exporting them as .txt files. It is provided as-is, without warranty of any kind, express or implied.</p>
@@ -3735,16 +3814,16 @@ var termsBody = template.HTML(`
 <h2>Limitation of liability</h2>
 <p>To the maximum extent permitted by law, ScriptWriter is not liable for any indirect or consequential damages arising from use of the service, including loss of data. We work hard to never lose your words; the .txt export is your insurance policy.</p>
 <h2>Contact</h2>
-<p><a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></p>`)
+<p><a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></p>`
 
 func handleLegal(page string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		data := LegalData{}
 		switch page {
 		case "privacy":
-			data = LegalData{Title: "Privacy Policy", Body: privacyBody, CornerAds: cornerAdsHTML}
+			data = LegalData{Title: "Privacy Policy", Body: privacyBody, AdSlot: adSlotHTML, CornerAds: cornerAdsHTML}
 		case "terms":
-			data = LegalData{Title: "Terms of Service", Body: termsBody, CornerAds: cornerAdsHTML}
+			data = LegalData{Title: "Terms of Service", Body: termsBody, AdSlot: adSlotHTML, CornerAds: cornerAdsHTML}
 		}
 		w.Header().Set("Content-Type", "text/html")
 		legalPageTmpl.Execute(w, data)
@@ -3759,7 +3838,7 @@ type ShareData struct {
 	Formatted       string
 	DownloadURL     string
 	MetaDescription string
-	CornerAds       template.HTML
+	CornerAds       string
 }
 
 var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
@@ -3944,123 +4023,72 @@ func withLogging(logger *slog.Logger, next http.Handler) http.Handler {
 // newMux builds the route table wrapped in the security headers middleware.
 // Go 1.22+ pattern routing gives us path parameters and method matching for
 // free.
+// muxRoute registers a route on mux. Patterns may carry a method prefix
+// ("GET /scripts", "POST /scripts/{id}/save") — the standard Go 1.22+ form.
+// TinyGo's bundled net/http ServeMux does not understand method-prefixed
+// patterns and treats "GET /login" as a literal path that never matches, so
+// this helper splits the method off, registers the bare path, and enforces
+// the method inside a wrapper. It behaves identically on native Go builds.
+func muxRoute(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
+	if i := strings.IndexByte(pattern, ' '); i > 0 {
+		method := pattern[:i]
+		path := pattern[i+1:]
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != method {
+				w.Header().Set("Allow", method)
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			h(w, r)
+		})
+		return
+	}
+	mux.HandleFunc(pattern, h)
+}
+
 func newMux() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", handleHome)
-	mux.HandleFunc("GET /healthz", handleHealth)
-	mux.HandleFunc("GET /favicon.svg", handleFavicon)
-	mux.HandleFunc("GET /robots.txt", handleRobots)
-	mux.HandleFunc("GET /sitemap.xml", handleSitemap)
-	mux.HandleFunc("GET /login", limitLogin(handleLogin))
-	mux.HandleFunc("GET /auth/callback", limitLogin(handleCallback))
-	mux.HandleFunc("GET /account", handleAccountPage)
-	mux.HandleFunc("POST /account/logout-everywhere", handleLogoutEverywhere)
-	mux.HandleFunc("POST /account/delete", handleAccountDelete)
-	mux.HandleFunc("GET /logout", handleLogout)
-	mux.HandleFunc("GET /privacy", handleLegal("privacy"))
-	mux.HandleFunc("GET /terms", handleLegal("terms"))
-	mux.HandleFunc("GET /scripts", handleScriptsList)
-	mux.HandleFunc("GET /scripts/new", handleNewScript)
-	mux.HandleFunc("GET /scripts/{id}", handleWorkspace)
-	mux.HandleFunc("POST /scripts/{id}/save", rateLimited(handleSaveScript))
-	mux.HandleFunc("POST /scripts/{id}/delete", handleDeleteScript)
-	mux.HandleFunc("POST /scripts/bulk-delete", handleBulkDelete)
-	mux.HandleFunc("POST /scripts/{id}/duplicate", handleDuplicateScript)
-	mux.HandleFunc("GET /scripts/{id}/download", handleDownloadScript)
-	mux.HandleFunc("GET /scripts/{id}/download/pdf", handleDownloadPDF)
-	mux.HandleFunc("GET /scripts/{id}/export/fountain", handleExportFountain)
-	mux.HandleFunc("GET /scripts/{id}/export/fdx", handleExportFDX)
-	mux.HandleFunc("GET /scripts/{id}/export/html", handleExportHTML)
-	mux.HandleFunc("GET /scripts/{id}/export/json", handleExportScriptJSON)
-	mux.HandleFunc("GET /scripts/export-all", handleExportAll)
-	mux.HandleFunc("GET /scripts/export-account", handleExportAccount)
-	mux.HandleFunc("GET /scripts/search", handleSearch)
-	mux.HandleFunc("GET /scripts/trash", handleTrashList)
-	mux.HandleFunc("POST /scripts/{id}/restore", handleRestoreFromTrash)
-	mux.HandleFunc("POST /scripts/bulk-restore", handleBulkRestore)
-	mux.HandleFunc("POST /scripts/{id}/purge", handlePurgeScript)
-	mux.HandleFunc("POST /scripts/trash/empty", handleEmptyTrash)
-	mux.HandleFunc("POST /scripts/{id}/share", handleShareCreate)
-	mux.HandleFunc("POST /scripts/{id}/share/revoke", handleShareRevoke)
-	mux.HandleFunc("GET /scripts/{id}/history", handleHistory)
-	mux.HandleFunc("GET /scripts/{id}/version/{version}", handleVersionContent)
-	mux.HandleFunc("POST /scripts/{id}/restore/{version}", handleRestore)
-	mux.HandleFunc("GET /share/{token}", limitShare(handleSharePage))
-	mux.HandleFunc("GET /share/{token}/download", limitShare(handleShareDownload))
-	mux.HandleFunc("GET /share/{token}/download/pdf", limitShare(handleSharePDF))
+	muxRoute(mux, "/", handleHome)
+	muxRoute(mux, "GET /healthz", handleHealth)
+	muxRoute(mux, "GET /favicon.svg", handleFavicon)
+	muxRoute(mux, "GET /robots.txt", handleRobots)
+	muxRoute(mux, "GET /sitemap.xml", handleSitemap)
+	muxRoute(mux, "GET /login", limitLogin(handleLogin))
+	muxRoute(mux, "GET /auth/callback", limitLogin(handleCallback))
+	muxRoute(mux, "GET /account", handleAccountPage)
+	muxRoute(mux, "POST /account/logout-everywhere", handleLogoutEverywhere)
+	muxRoute(mux, "POST /account/delete", handleAccountDelete)
+	muxRoute(mux, "GET /logout", handleLogout)
+	muxRoute(mux, "GET /privacy", handleLegal("privacy"))
+	muxRoute(mux, "GET /terms", handleLegal("terms"))
+	muxRoute(mux, "GET /scripts", handleScriptsList)
+	muxRoute(mux, "GET /scripts/new", handleNewScript)
+	muxRoute(mux, "GET /scripts/{id}", handleWorkspace)
+	muxRoute(mux, "POST /scripts/{id}/save", rateLimited(handleSaveScript))
+	muxRoute(mux, "POST /scripts/{id}/delete", handleDeleteScript)
+	muxRoute(mux, "POST /scripts/bulk-delete", handleBulkDelete)
+	muxRoute(mux, "POST /scripts/{id}/duplicate", handleDuplicateScript)
+	muxRoute(mux, "GET /scripts/{id}/download", handleDownloadScript)
+	muxRoute(mux, "GET /scripts/{id}/download/pdf", handleDownloadPDF)
+	muxRoute(mux, "GET /scripts/{id}/export/fountain", handleExportFountain)
+	muxRoute(mux, "GET /scripts/{id}/export/fdx", handleExportFDX)
+	muxRoute(mux, "GET /scripts/{id}/export/html", handleExportHTML)
+	muxRoute(mux, "GET /scripts/{id}/export/json", handleExportScriptJSON)
+	muxRoute(mux, "GET /scripts/export-all", handleExportAll)
+	muxRoute(mux, "GET /scripts/export-account", handleExportAccount)
+	muxRoute(mux, "GET /scripts/search", handleSearch)
+	muxRoute(mux, "GET /scripts/trash", handleTrashList)
+	muxRoute(mux, "POST /scripts/{id}/restore", handleRestoreFromTrash)
+	muxRoute(mux, "POST /scripts/bulk-restore", handleBulkRestore)
+	muxRoute(mux, "POST /scripts/{id}/purge", handlePurgeScript)
+	muxRoute(mux, "POST /scripts/trash/empty", handleEmptyTrash)
+	muxRoute(mux, "POST /scripts/{id}/share", handleShareCreate)
+	muxRoute(mux, "POST /scripts/{id}/share/revoke", handleShareRevoke)
+	muxRoute(mux, "GET /scripts/{id}/history", handleHistory)
+	muxRoute(mux, "GET /scripts/{id}/version/{version}", handleVersionContent)
+	muxRoute(mux, "POST /scripts/{id}/restore/{version}", handleRestore)
+	muxRoute(mux, "GET /share/{token}", limitShare(handleSharePage))
+	muxRoute(mux, "GET /share/{token}/download", limitShare(handleShareDownload))
+	muxRoute(mux, "GET /share/{token}/download/pdf", limitShare(handleSharePDF))
 	return withRequestID(withSecurityHeaders(withCompression(mux)))
-}
-
-func main() {
-	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Fatal: %v\n", err)
-		os.Exit(1)
-	}
-}
-
-func run() error {
-	// Fail fast on a missing signing secret — a silently-defaulted secret is
-	// how sessions get forged.
-	secret := os.Getenv("SCRIPTWRITER_SESSION_SECRET")
-	if secret == "" {
-		return errors.New("SCRIPTWRITER_SESSION_SECRET is required (set it to a long random string)")
-	}
-	sessionSecret = secret
-
-	dbPath := os.Getenv("SCRIPTWRITER_DB")
-	if dbPath == "" {
-		dbPath = "scriptwriter.db"
-	}
-	var err error
-	store, err = openStore(dbPath)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	slog.SetDefault(logger)
-	logger.Info("scriptwriter starting", "port", port, "db", dbPath,
-		"version", appVersion(),
-	)
-
-	mux := newMux()
-	server := &http.Server{
-		Addr:              ":" + port,
-		Handler:           withLogging(logger, mux),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-
-	// Graceful shutdown: on SIGINT/SIGTERM (Ctrl+C, docker stop, systemd
-	// stop) stop accepting connections and give in-flight saves up to 10s
-	// to finish — never cut a writer's autosave mid-write.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- server.ListenAndServe()
-	}()
-
-	select {
-	case err := <-errCh:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
-	case <-ctx.Done():
-		logger.Info("shutdown signal received, draining connections")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("graceful shutdown: %w", err)
-		}
-		return nil
-	}
 }

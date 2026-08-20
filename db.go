@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 // errNotFound marks "script or version does not exist / is not owned by this
@@ -23,18 +21,26 @@ type Store struct {
 }
 
 // Script is a row from the scripts table.
+//
+// UpdatedAtUnix and UpdatedAtStr are display helpers filled in by
+// decorateScripts. They are NOT part of the database row or the JSON cache
+// (json:"-"); they exist because the Cloudflare Workers build (TinyGo) cannot
+// evaluate method calls like {{.UpdatedAt.Format "..."}} inside html/template
+// — TinyGo's reflect lacks NumOut — so time formatting is done in Go instead.
 type Script struct {
-	ID         int64
-	UserID     int64
-	Title      string
-	Logline    string
-	Byline     string
-	Contact    string
-	WordGoal   int64
-	ShareToken string
-	Content    string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ID            int64
+	UserID        int64
+	Title         string
+	Logline       string
+	Byline        string
+	Contact       string
+	WordGoal      int64
+	ShareToken    string
+	Content       string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	UpdatedAtUnix int64        `json:"-"`
+	UpdatedAtStr  string       `json:"-"`
 }
 
 // User is a row from the users table.
@@ -72,6 +78,8 @@ const maxVersionsPerScript = 50
 
 // openStore opens (creating if needed) the SQLite database at path and runs
 // migrations. Tests pass a temp file; production passes SCRIPTWRITER_DB.
+// It is the native (file-backed) opener; the Workers build uses openStoreD1
+// in db_d1.go instead.
 func openStore(path string) (*Store, error) {
 	if path == "" {
 		path = "scriptwriter.db"
@@ -100,16 +108,27 @@ func openStore(path string) (*Store, error) {
 	if _, err := db.Exec(`PRAGMA foreign_keys=ON`); err != nil {
 		return nil, fmt.Errorf("enable foreign keys: %w", err)
 	}
-	if _, err := db.Exec(`
-		CREATE TABLE IF NOT EXISTS users (
+	if err := migrate(db); err != nil {
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
+// migrate creates the schema and applies forward migrations. It runs one
+// statement at a time so the same code works on both a SQLite file (native)
+// and Cloudflare D1 (Workers), which rejects multi-statement Exec and the
+// journal_mode/busy_timeout pragmas.
+func migrate(db *sql.DB) error {
+	statements := []string{
+		`CREATE TABLE IF NOT EXISTS users (
 			id           INTEGER PRIMARY KEY AUTOINCREMENT,
 			google_sub   TEXT    NOT NULL UNIQUE,
 			email        TEXT    NOT NULL DEFAULT '',
 			name         TEXT    NOT NULL DEFAULT '',
 			sess_version INTEGER NOT NULL DEFAULT 0,
 			created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
-		);
-		CREATE TABLE IF NOT EXISTS scripts (
+		)`,
+		`CREATE TABLE IF NOT EXISTS scripts (
 			id          INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			title       TEXT    NOT NULL DEFAULT 'Untitled Script',
@@ -117,28 +136,31 @@ func openStore(path string) (*Store, error) {
 			byline      TEXT    NOT NULL DEFAULT '',
 			contact     TEXT    NOT NULL DEFAULT '',
 			word_goal   INTEGER NOT NULL DEFAULT 0,
-		share_token TEXT,
-		deleted_at  TEXT,
-		content     TEXT    NOT NULL DEFAULT '',
-		created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
-		updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
-	);
-		CREATE INDEX IF NOT EXISTS idx_scripts_user ON scripts(user_id, updated_at DESC);
-		CREATE INDEX IF NOT EXISTS idx_scripts_share ON scripts(share_token) WHERE share_token IS NOT NULL AND share_token != '';
-		CREATE TABLE IF NOT EXISTS oauth_state (
+			share_token TEXT,
+			deleted_at  TEXT,
+			content     TEXT    NOT NULL DEFAULT '',
+			created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+			updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_scripts_user ON scripts(user_id, updated_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_scripts_share ON scripts(share_token) WHERE share_token IS NOT NULL AND share_token != ''`,
+		`CREATE TABLE IF NOT EXISTS oauth_state (
 			state      TEXT PRIMARY KEY,
 			created_at TEXT NOT NULL DEFAULT (datetime('now'))
-		);
-		CREATE TABLE IF NOT EXISTS script_versions (
+		)`,
+		`CREATE TABLE IF NOT EXISTS script_versions (
 			id         INTEGER PRIMARY KEY AUTOINCREMENT,
 			script_id  INTEGER NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
 			title      TEXT    NOT NULL DEFAULT '',
 			content    TEXT    NOT NULL DEFAULT '',
 			created_at TEXT    NOT NULL DEFAULT (datetime('now'))
-		);
-		CREATE INDEX IF NOT EXISTS idx_versions_script ON script_versions(script_id, created_at DESC);
-	`); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_versions_script ON script_versions(script_id, created_at DESC)`,
+	}
+	for _, stmt := range statements {
+		if _, err := db.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
 	}
 
 	// Forward migration: databases created before later columns existed won't
@@ -156,7 +178,7 @@ func openStore(path string) (*Store, error) {
 	have := map[string]bool{}
 	rows, err := db.Query(`PRAGMA table_info(scripts)`)
 	if err != nil {
-		return nil, fmt.Errorf("inspect schema: %w", err)
+		return fmt.Errorf("inspect schema: %w", err)
 	}
 	for rows.Next() {
 		var cid int
@@ -165,23 +187,23 @@ func openStore(path string) (*Store, error) {
 		var dflt sql.NullString
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
 			rows.Close()
-			return nil, fmt.Errorf("scan schema: %w", err)
+			return fmt.Errorf("scan schema: %w", err)
 		}
 		have[name] = true
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("schema rows: %w", err)
+		return fmt.Errorf("schema rows: %w", err)
 	}
 	for name, ddl := range columns {
 		if have[name] {
 			continue
 		}
 		if _, err := db.Exec(`ALTER TABLE scripts ADD COLUMN ` + ddl); err != nil {
-			return nil, fmt.Errorf("migrate column %s: %w", name, err)
+			return fmt.Errorf("migrate column %s: %w", name, err)
 		}
 	}
-	return &Store{db: db}, nil
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

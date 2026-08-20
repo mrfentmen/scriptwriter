@@ -1,0 +1,26 @@
+name = "scriptwriter"
+main = "./build/worker.mjs"
+compatibility_date = "2025-06-01"
+
+# Durable Object hosting the Go runtime. DOs get 30 s CPU per request on the
+# free plan, so the Go runtime can boot once and serve everything from memory.
+[durable_objects]
+bindings = [{ name = "SCRIPTWRITER", class_name = "ScriptWriter" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ScriptWriter"]
+
+# D1 database — binding name "DB" matches db_d1.go's sql.Open("d1", "DB").
+[[d1_databases]]
+binding = "DB"
+database_name = "scriptwriter"
+database_id = "5fc6e209-ea3b-4b6e-9a9d-67cafc1340d1"
+
+# Env vars (Google OAuth client id/secret, redirect URL, session secret) are
+# set as Worker secrets/vars in the dashboard or via `wrangler secret put` —
+# they are NOT committed here. The app reads them lazily inside request
+# handlers (getenv -> cloudflare.Getenv from the DO's env).
+
+[build]
+command = "bash scripts/build-worker.sh"
