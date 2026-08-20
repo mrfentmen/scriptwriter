@@ -200,7 +200,7 @@ and export to .txt to continue in a text file."
 ## Phase 3 — Monetization and scale
 
 10. **Ads — DONE (custom banners).** Every slot renders the site's own
-    "your ad here — contact ae2000@gmail.com" creative (a mailto link). The
+    "your ad here — contactae2000@gmail.com" creative (a mailto link), rendered as one banner plus four pinned corner ads on every page. The
     user chose custom banners over Google AdSense, so there is no ad
     network integration at all — a real sponsor just replaces the mailto
     link in `adSlotHTML`.

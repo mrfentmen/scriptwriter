@@ -397,9 +397,11 @@ keystroke. All client-side.
 ## Task 13 — Ads: custom banners (no ad network) [DONE]
 
 **Purpose.** Monetize without breaking dev. All pages render a visible
-placeholder creative ("Your ad here — contact ae2000@gmail.com",
+placeholder creative ("Your ad here — contactae2000@gmail.com",
 mailto-linked) in their ad slots; the workspace carries both a banner and an
-interstitial slot.
+interstitial slot. Every page also renders four pinned corner ads (top-left,
+top-right, bottom-left, bottom-right) built from the same single source of
+truth (`cornerAdsHTML` wraps `adSlotHTML`).
 
 **Scope.** The user chose custom banners over Google AdSense: `adSlotHTML`
 (a startup constant) renders the site's own "your ad here" creative in every

@@ -206,7 +206,7 @@ own repository (see "Make it its own repo" below).
 - Dark mode follows the OS setting by default, with a manual auto → dark →
   light toggle (🌓 on the workspace, Theme on the list; persisted in
   `localStorage['sw:theme']`).
-- Ad slots show a "your ad here — contact ae2000@gmail.com" custom banner;
+- Ad slots show a "your ad here — contactae2000@gmail.com" custom banner (a banner + 4 pinned corner ads on every page);
   the site has no third-party ad network. Replacing the mailto link with a
   sponsor's details is the whole integration.
 - The save and share rate limiters are per-instance (in-memory); a

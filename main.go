@@ -77,7 +77,16 @@ type sessionData struct {
 // adSlotHTML is the custom creative shown in every ad slot — the site's own
 // banner ("your ad here" with a mailto link), never a third-party ad tag.
 // The user explicitly chose custom banners over Google AdSense.
-var adSlotHTML = template.HTML(`Your ad here &mdash; <a href="mailto:ae2000@gmail.com">contact ae2000@gmail.com</a>`)
+var adSlotHTML = template.HTML(`Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a>`)
+
+// cornerAdsHTML renders four fixed-position ad banners pinned to the page
+// corners, reusing the same creative as the in-flow ad slots. One source of
+// truth for the contact email keeps every page consistent.
+var cornerAdsHTML = template.HTML(
+	`<div class="ad-corner ad-corner-tl">` + string(adSlotHTML) + `</div>` +
+		`<div class="ad-corner ad-corner-tr">` + string(adSlotHTML) + `</div>` +
+		`<div class="ad-corner ad-corner-bl">` + string(adSlotHTML) + `</div>` +
+		`<div class="ad-corner ad-corner-br">` + string(adSlotHTML) + `</div>`)
 
 // WorkspaceData is the model for the script editing page.
 type WorkspaceData struct {
@@ -87,6 +96,7 @@ type WorkspaceData struct {
 	ServerUpdatedAtMs int64  // server's last-save time (ms epoch), for local-cache reconciliation
 	DownloadName      string // slugified .txt filename, reused by the offline download fallback
 	AdSlots           map[string]template.HTML
+	CornerAds         template.HTML
 }
 
 // ListData is the model for the "My Scripts" page.
@@ -96,11 +106,13 @@ type ListData struct {
 	Scripts     []Script
 	ScriptsJSON template.JS // embedded list cache for offline fallback
 	AdSlot      template.HTML
+	CornerAds   template.HTML
 }
 
 // PageData is the minimal model for public pages (login, legal).
 type PageData struct {
-	AdSlot template.HTML
+	AdSlot    template.HTML
+	CornerAds template.HTML
 }
 
 // TrashData is the model for the trash page (soft-deleted scripts).
@@ -109,6 +121,7 @@ type TrashData struct {
 	CSRFToken string
 	Scripts   []Script
 	AdSlot    template.HTML
+	CornerAds template.HTML
 }
 
 // AccountData is the model for the account management page.
@@ -118,6 +131,7 @@ type AccountData struct {
 	ScriptCount int
 	CSRFToken   string
 	AdSlot      template.HTML
+	CornerAds   template.HTML
 }
 
 var workspaceHTML = `<!doctype html>
@@ -218,6 +232,13 @@ var workspaceHTML = `<!doctype html>
 		.script-content {white-space: pre-wrap; line-height: 1.5;}
 		.ad-banner {margin: 1rem 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
 		.ad-interstitial {margin: 1rem 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 220px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
+		@media print {.ad-corner {display: none;}}
 		@media (max-width: 500px) {.toolbar {flex-direction: column; align-items: stretch;} .title-input {width: 100%;}}
 	</style>
 	<script>
@@ -289,6 +310,7 @@ var workspaceHTML = `<!doctype html>
 		<button type="button" class="btn" id="share-close">Close</button>
 	</div>
 	<div class="ad-banner" id="ad-banner">{{index .AdSlots "ad-banner"}}</div>
+	{{.CornerAds}}
 	<div id="print-zone">
 	<div class="editor-wrap">
 		<div class="line-numbers" id="line-numbers" aria-hidden="true">1</div>
@@ -1233,6 +1255,13 @@ var scriptsListHTML = `<!doctype html>
 		.empty {padding: 2rem; text-align: center; color: var(--muted); background: var(--card); border: 1px solid var(--border); border-radius: 4px;}
 		.ad-banner {margin: 0 0 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
 		.ad-banner a {color: var(--accent);}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
+		@media print {.ad-corner {display: none;}}
 		.logline {color: var(--muted); font-size: 0.8rem; display: block;}
 		mark {background: #ffe08a; color: #333; border-radius: 2px; padding: 0 1px;}
 		html.dark mark {background: #6b5516; color: #fff;}
@@ -1262,6 +1291,7 @@ var scriptsListHTML = `<!doctype html>
 		<a href="/logout" class="btn">Logout</a>
 	</div>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
+	{{.CornerAds}}
 	<div class="list-actions" id="main">
 		<a href="/scripts/new" class="btn btn-primary" id="new-script-link">+ New Script</a>
 		{{if .Scripts}}<a href="/scripts/export-all" class="btn">Export all (.zip)</a>{{end}}
@@ -1475,6 +1505,13 @@ var trashHTML = `<!doctype html>
 		.empty {padding: 2rem; text-align: center; color: var(--muted); background: var(--card); border: 1px solid var(--border); border-radius: 4px;}
 		.ad-banner {margin: 0 0 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
 		.ad-banner a {color: var(--accent);}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
+		@media print {.ad-corner {display: none;}}
 		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--muted);}
 		.footer a {color: var(--accent); text-decoration: none;}
 		.note {color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem;}
@@ -1497,6 +1534,7 @@ var trashHTML = `<!doctype html>
 		<a href="/scripts" class="btn">My Scripts</a>
 	</div>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
+	{{.CornerAds}}
 	<p class="note" id="main">Deleted scripts stay here until you restore them or delete them permanently. Version history is preserved.</p>
 	{{if .Scripts}}
 	<form method="POST" action="/scripts/trash/empty" style="margin-bottom:1rem" data-confirm="Permanently delete ALL {{len .Scripts}} trashed scripts? This cannot be undone.">
@@ -1604,6 +1642,13 @@ var accountHTML = `<!doctype html>
 		.skip-link {position: absolute; left: -9999px; top: 0; z-index: 100; background: var(--accent); color: #fff; padding: 0.5rem 1rem; border-radius: 0 0 4px 0; text-decoration: none;}
 		.skip-link:focus {left: 0;}
 		.box {max-width: 560px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 2rem;}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
+		@media print {.ad-corner {display: none;}}
 		h1 {margin-top: 0;}
 		.field {margin: 1rem 0;}
 		label {display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.3rem;}
@@ -1617,6 +1662,7 @@ var accountHTML = `<!doctype html>
 	</style>
 </head>
 <body>
+	{{.CornerAds}}
 	<a href="#main" class="skip-link">Skip to content</a>
 	<div class="box" id="main">
 		<h1>Account</h1>
@@ -1687,6 +1733,13 @@ var loginHTML = `<!doctype html>
 		.btn-google:hover {background: var(--btn-hover);}
 		.ad-banner {max-width: 420px; margin: 1.5rem auto 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
 		.ad-banner a {color: var(--accent);}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
+		@media print {.ad-corner {display: none;}}
 		.footer {max-width: 420px; margin: 1.5rem auto 0; font-size: 0.8rem; color: var(--muted); text-align: center;}
 		.footer a {color: var(--accent); text-decoration: none;}
 	</style>
@@ -1703,6 +1756,7 @@ var loginHTML = `<!doctype html>
 <body>
 	<a href="#main" class="skip-link">Skip to content</a>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
+	{{.CornerAds}}
 	<div class="login-container" id="main">
 		<div class="site-logo">ScriptWriter</div>
 		<h1>Welcome Back</h1>
@@ -1723,7 +1777,7 @@ var (
 
 func renderLogin(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html")
-	loginTmpl.Execute(w, PageData{AdSlot: adSlotHTML})
+	loginTmpl.Execute(w, PageData{AdSlot: adSlotHTML, CornerAds: cornerAdsHTML})
 }
 
 // renderError writes a small branded error page instead of a bare text blob,
@@ -1736,14 +1790,15 @@ func renderError(w http.ResponseWriter, status int, msg string) {
 		title = "Error"
 	}
 	w.WriteHeader(status)
-	errorTmpl.Execute(w, errorData{Status: status, Title: title, Message: msg})
+	errorTmpl.Execute(w, errorData{Status: status, Title: title, Message: msg, CornerAds: cornerAdsHTML})
 }
 
 // errorData is the model for the branded error page.
 type errorData struct {
-	Status  int
-	Title   string
-	Message string
+	Status    int
+	Title     string
+	Message   string
+	CornerAds template.HTML
 }
 
 var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
@@ -1763,9 +1818,17 @@ var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
 		h1 {font-size: 1.2rem; margin: 0.25rem 0 0.5rem;}
 		p {color: var(--muted); margin: 0 0 1.5rem;}
 		a {display: inline-block; padding: 0.5rem 1.2rem; border-radius: 4px; background: var(--accent); color: #fff; text-decoration: none;}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
+		@media print {.ad-corner {display: none;}}
 	</style>
 </head>
 <body>
+	{{.CornerAds}}
 	<div class="box">
 		<p class="code">{{.Status}}</p>
 		<h1>{{.Title}}</h1>
@@ -2048,6 +2111,7 @@ func handleScriptsList(w http.ResponseWriter, r *http.Request) {
 		Scripts:     scripts,
 		ScriptsJSON: template.JS(encoded),
 		AdSlot:      adSlotHTML,
+		CornerAds:   cornerAdsHTML,
 	}
 	w.Header().Set("Content-Type", "text/html")
 	listTmpl.Execute(w, data)
@@ -2100,6 +2164,7 @@ func handleWorkspace(w http.ResponseWriter, r *http.Request) {
 		CSRFToken:         s.CSRFToken,
 		ServerUpdatedAtMs: ts.UnixMilli(),
 		DownloadName:      slugify(script.Title) + ".txt",
+		CornerAds:         cornerAdsHTML,
 		AdSlots: map[string]template.HTML{
 			"ad-banner":       adSlotHTML,
 			"ad-interstitial": adSlotHTML,
@@ -2276,6 +2341,7 @@ func handleTrashList(w http.ResponseWriter, r *http.Request) {
 		CSRFToken: s.CSRFToken,
 		Scripts:   trashed,
 		AdSlot:    adSlotHTML,
+		CornerAds: cornerAdsHTML,
 	}
 	w.Header().Set("Content-Type", "text/html")
 	trashTmpl.Execute(w, data)
@@ -2909,6 +2975,7 @@ func handleSharePage(w http.ResponseWriter, r *http.Request) {
 		Formatted:       formatForTxt(script.Content),
 		DownloadURL:     "/share/" + token + "/download",
 		MetaDescription: metaDesc,
+		CornerAds:       cornerAdsHTML,
 	}
 	w.Header().Set("Content-Type", "text/html")
 	sharePageTmpl.Execute(w, data)
@@ -3137,11 +3204,12 @@ func handleAccountPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := AccountData{
-		UserName:  s.UserName,
-		Email:     "",
+		UserName:    s.UserName,
+		Email:       "",
 		ScriptCount: len(scripts),
-		CSRFToken: s.CSRFToken,
-		AdSlot:    adSlotHTML,
+		CSRFToken:   s.CSRFToken,
+		AdSlot:      adSlotHTML,
+		CornerAds:   cornerAdsHTML,
 	}
 	if user != nil {
 		data.Email = user.Email
@@ -3248,6 +3316,13 @@ var legalPageTmpl = template.Must(template.New("legal").Parse(`<!doctype html>
 			}
 		}
 		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text); line-height: 1.6;}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
+		@media print {.ad-corner {display: none;}}
 		.legal {max-width: 720px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 2rem;}
 		h1 {margin-top: 0;}
 		h2 {font-size: 1.1rem; margin-top: 1.5rem;}
@@ -3265,6 +3340,7 @@ var legalPageTmpl = template.Must(template.New("legal").Parse(`<!doctype html>
 	</script>
 </head>
 <body>
+	{{.CornerAds}}
 	<div class="legal">
 		<h1>{{.Title}}</h1>
 		<div>{{.Body}}</div>
@@ -3275,8 +3351,9 @@ var legalPageTmpl = template.Must(template.New("legal").Parse(`<!doctype html>
 
 // LegalData is the model for the static privacy/terms pages.
 type LegalData struct {
-	Title string
-	Body  template.HTML
+	Title     string
+	Body      template.HTML
+	CornerAds template.HTML
 }
 
 var privacyBody = template.HTML(`
@@ -3288,10 +3365,10 @@ var privacyBody = template.HTML(`
 <h2>Cookies and local storage</h2>
 <p>We use one session cookie (signed, HttpOnly, SameSite=Strict) to keep you logged in, and one short-lived cookie during Google sign-in. Your browser's local storage holds cached copies of your scripts so the editor works offline; you can clear it at any time without affecting the server copy.</p>
 <h2>Your control</h2>
-<p>You can delete any script from the My Scripts page. To delete your account and all data, email <a href="mailto:ae2000@gmail.com">ae2000@gmail.com</a>.</p>
+<p>You can delete any script from the My Scripts page. To delete your account and all data, email <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a>.</p>
 <h2>Security</h2>
 <p>Connections must use HTTPS; scripts are transmitted and stored as plain text within that protected connection. We back up the database, but you should export important scripts as .txt files — the export is designed to be a durable, portable copy.</p>
-<p>Questions: <a href="mailto:ae2000@gmail.com">ae2000@gmail.com</a></p>`)
+<p>Questions: <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></p>`)
 
 var termsBody = template.HTML(`
 <p>Last updated: 2026-08-20. By using ScriptWriter you agree to these terms.</p>
@@ -3306,16 +3383,16 @@ var termsBody = template.HTML(`
 <h2>Limitation of liability</h2>
 <p>To the maximum extent permitted by law, ScriptWriter is not liable for any indirect or consequential damages arising from use of the service, including loss of data. We work hard to never lose your words; the .txt export is your insurance policy.</p>
 <h2>Contact</h2>
-<p><a href="mailto:ae2000@gmail.com">ae2000@gmail.com</a></p>`)
+<p><a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></p>`)
 
 func handleLegal(page string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		data := LegalData{}
 		switch page {
 		case "privacy":
-			data = LegalData{Title: "Privacy Policy", Body: privacyBody}
+			data = LegalData{Title: "Privacy Policy", Body: privacyBody, CornerAds: cornerAdsHTML}
 		case "terms":
-			data = LegalData{Title: "Terms of Service", Body: termsBody}
+			data = LegalData{Title: "Terms of Service", Body: termsBody, CornerAds: cornerAdsHTML}
 		}
 		w.Header().Set("Content-Type", "text/html")
 		legalPageTmpl.Execute(w, data)
@@ -3324,12 +3401,13 @@ func handleLegal(page string) http.HandlerFunc {
 
 // ShareData is the model for the public read-only share page.
 type ShareData struct {
-	Title          string
-	Byline         string
-	Logline        string
-	Formatted      string
-	DownloadURL    string
+	Title           string
+	Byline          string
+	Logline         string
+	Formatted       string
+	DownloadURL     string
 	MetaDescription string
+	CornerAds       template.HTML
 }
 
 var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
@@ -3368,8 +3446,14 @@ var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
 		.btn {display: inline-block; padding: 0.5rem 1rem; border-radius: 4px; background: var(--ok-bg); color: var(--ok-text); text-decoration: none; font-size: 0.9rem;}
 		.footer {max-width: 760px; margin: 1.5rem auto 0; font-size: 0.8rem; color: var(--muted); text-align: center;}
 		.footer a {color: var(--accent); text-decoration: none;}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
 		@media print {
-			.actions, .footer {display: none;}
+			.actions, .footer, .ad-corner {display: none;}
 			body {background: #fff; padding: 0; color: #000;}
 			.share {border: none; padding: 0;}
 			pre {font-size: 0.9rem;}
@@ -3386,6 +3470,7 @@ var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
 	</script>
 </head>
 <body>
+	{{.CornerAds}}
 	<div class="share">
 		<h1>{{.Title}}</h1>
 		{{if .Byline}}<p class="byline">{{.Byline}}</p>{{end}}

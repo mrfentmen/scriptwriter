@@ -359,16 +359,22 @@ func TestScriptLifecycleViaHandlers(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "My Scripts") {
 		t.Fatalf("list page failed: %d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "contact ae2000@gmail.com") {
+	if !strings.Contains(rec.Body.String(), "contactae2000@gmail.com") {
 		t.Errorf("list page missing ad slot contact")
 	}
+	if got := strings.Count(rec.Body.String(), "class=\"ad-corner"); got != 4 {
+		t.Errorf("list page corner ads = %d, want 4", got)
+	}
 
-	// Login page carries the ad slot too
+	// Login page carries the ad slot and all 4 corner ads too
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	rec = httptest.NewRecorder()
 	newMux().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "contact ae2000@gmail.com") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "contactae2000@gmail.com") {
 		t.Errorf("login page missing ad slot contact (got %d)", rec.Code)
+	}
+	if got := strings.Count(rec.Body.String(), "class=\"ad-corner"); got != 4 {
+		t.Errorf("login page corner ads = %d, want 4", got)
 	}
 
 	// Create + save
@@ -412,8 +418,11 @@ func TestScriptLifecycleViaHandlers(t *testing.T) {
 		t.Errorf("workspace missing formatted view toggle")
 	}
 	// Ad slots render the placeholder creative on the workspace
-	if !strings.Contains(rec.Body.String(), "contact ae2000@gmail.com") {
+	if !strings.Contains(rec.Body.String(), "contactae2000@gmail.com") {
 		t.Errorf("workspace missing ad slot contact")
+	}
+	if got := strings.Count(rec.Body.String(), "class=\"ad-corner"); got != 4 {
+		t.Errorf("workspace corner ads = %d, want 4", got)
 	}
 
 	// Download returns a .txt with every line preserved

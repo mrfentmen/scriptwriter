@@ -31,9 +31,10 @@ check() {
 got=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/healthz")
 check "healthz 200" "200" "$got"
 
-# 2. login page renders with ad slot + favicon
+# 2. login page renders with ad slots (1 banner + 4 corners) + favicon
 html=$(curl -s "$BASE/")
-check "login ad slot" "1" "$(printf '%s' "$html" | grep -c 'contact ae2000@gmail.com')"
+# 5 slots (1 banner + 4 corners) x 2 occurrences each (mailto href + link text)
+check "login ad email" "10" "$(printf '%s' "$html" | grep -o 'contactae2000@gmail.com' | wc -l | tr -d ' ')"
 check "login favicon" "1" "$(printf '%s' "$html" | grep -c 'favicon.svg')"
 
 # 3. legal pages

@@ -329,7 +329,7 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
     the stamped header, not a context the logger never saw) mean every
     incident can be pinned to a build and a request.
 9. **Custom ad banners, no ad network.** Every slot renders the site's own
-   "your ad here — contact ae2000@gmail.com" creative (a mailto link). The
+   "your ad here — contactae2000@gmail.com" creative (a mailto link), rendered as one banner plus four pinned corner ads on every page. The
    user explicitly chose custom banners over Google AdSense; a real sponsor
    replaces the mailto link in `adSlotHTML`.
 10. **Rate limiting is per-instance by design.** A fixed-window in-memory
