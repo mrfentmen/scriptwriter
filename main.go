@@ -121,56 +121,76 @@ var workspaceHTML = `<!doctype html>
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<title>ScriptWriter | {{.Script.Title}}</title>
 	<style>
-		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: #fafafa; color: #333;}
-		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid #e0e0e0;}
+		:root {
+			--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666;
+			--btn-bg: #f0f0f0; --btn-hover: #e0e0e0; --accent: #4285f4;
+			--ok-bg: #e8f5e9; --ok-text: #1b5e20; --danger-bg: #fdecea; --danger-text: #b71c1c;
+			--input-bg: #fff; --row-border: #eee; --overlay: rgba(0,0,0,0.45);
+		}
+		html.dark {
+			--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+			--btn-bg: #2a2a2a; --btn-hover: #3a3a3a; --accent: #7cb3ff;
+			--ok-bg: #1b3a20; --ok-text: #8ce99a; --danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+			--input-bg: #252525; --row-border: #2a2a2a; --overlay: rgba(0,0,0,0.6);
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not(.light) {
+				--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+				--btn-bg: #2a2a2a; --btn-hover: #3a3a3a; --accent: #7cb3ff;
+				--ok-bg: #1b3a20; --ok-text: #8ce99a; --danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+				--input-bg: #252525; --row-border: #2a2a2a; --overlay: rgba(0,0,0,0.6);
+			}
+		}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: var(--bg); color: var(--text);}
+		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border);}
 		.header h1 {margin: 0; font-size: 1.5rem;}
-		.user-info {color: #666; font-size: 0.9rem;}
-		.toolbar {margin-bottom: 1rem; padding: 0.5rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;}
-		.toolbar .btn {display: inline-block; padding: 0.4rem 0.8rem; font-size: 0.85rem; cursor: pointer; border: none; border-radius: 4px; background: #f0f0f0; color: #333; font-family: inherit; text-decoration: none;}
-		.toolbar .btn:hover {background: #e0e0e0;}
-		.toolbar .btn-download {background: #e8f5e9; color: #1b5e20;}
-		.toolbar .btn-danger {background: #fdecea; color: #b71c1c;}
-		.title-input {flex: 2; min-width: 160px; padding: 0.4rem 0.6rem; font-size: 1rem; border: 1px solid #e0e0e0; border-radius: 4px; font-family: inherit;}
-		.logline-input {flex: 3; min-width: 200px; padding: 0.4rem 0.6rem; font-size: 0.9rem; border: 1px solid #e0e0e0; border-radius: 4px; font-family: inherit;}
+		.user-info {color: var(--muted); font-size: 0.9rem;}
+		.toolbar {margin-bottom: 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;}
+		.toolbar .btn {display: inline-block; padding: 0.4rem 0.8rem; font-size: 0.85rem; cursor: pointer; border: none; border-radius: 4px; background: var(--btn-bg); color: var(--text); font-family: inherit; text-decoration: none;}
+		.toolbar .btn:hover {background: var(--btn-hover);}
+		.toolbar .btn-download {background: var(--ok-bg); color: var(--ok-text);}
+		.toolbar .btn-danger {background: var(--danger-bg); color: var(--danger-text);}
+		.title-input {flex: 2; min-width: 160px; padding: 0.4rem 0.6rem; font-size: 1rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.logline-input {flex: 3; min-width: 200px; padding: 0.4rem 0.6rem; font-size: 0.9rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.meta-row {display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem;}
+		.meta-input {flex: 1; min-width: 180px; padding: 0.4rem 0.6rem; font-size: 0.9rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.goal-input {width: 110px; padding: 0.4rem 0.6rem; font-size: 0.9rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
 		.view-toggle {display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer;}
-		.status {font-size: 0.8rem; color: #666; min-width: 60px;}
-		.formatted-view {width: 100%; min-height: 350px; max-height: 700px; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; padding: 1rem; overflow: auto; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box;}
+		.status {font-size: 0.8rem; color: var(--muted); min-width: 60px;}
+		.formatted-view {width: 100%; min-height: 350px; max-height: 700px; background: var(--card); border: 1px solid var(--border); border-radius: 4px; padding: 1rem; overflow: auto; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box;}
 		.fv-heading {font-weight: bold; text-transform: uppercase; margin: 1rem 0 0.5rem;}
 		.fv-cue {font-weight: bold; margin: 0.8rem 0 0.2rem; text-align: center;}
 		.fv-dialogue {margin: 0.2rem 0 0.2rem 4rem;}
 		.fv-paren {margin: 0.2rem 0 0.2rem 3.5rem; font-style: italic;}
 		.fv-transition {font-weight: bold; text-transform: uppercase; text-align: right; margin: 0.8rem 0;}
 		.fv-action {margin: 0.4rem 0;}
-		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid #e0e0e0; font-size: 0.8rem; color: #888;}
-		.footer a {color: #4285f4; text-decoration: none;}
-		.offline-panel {position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; z-index: 10;}
-		.offline-panel .box {background: #fff; border-radius: 8px; padding: 1.5rem; max-width: 480px; width: 90%; max-height: 80vh; overflow: auto;}
+		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--muted);}
+		.footer a {color: var(--accent); text-decoration: none;}
+		.goal-bar {display: inline-block; width: 140px; height: 8px; background: var(--btn-bg); border-radius: 4px; vertical-align: middle; overflow: hidden;}
+		.goal-bar .fill {display: block; height: 100%; background: var(--ok-text); width: 0;}
+		.offline-panel {position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--overlay); display: flex; align-items: center; justify-content: center; z-index: 10;}
+		.offline-panel .box {background: var(--card); border-radius: 8px; padding: 1.5rem; max-width: 480px; width: 90%; max-height: 80vh; overflow: auto; color: var(--text);}
 		.offline-panel ul {list-style: none; padding: 0; margin: 0.5rem 0;}
-		.offline-panel li {padding: 0.4rem 0; border-bottom: 1px solid #eee;}
-		.offline-panel a {color: #1b5e20; text-decoration: none;}
-		.word-count {color: #888;}
-		.textarea-wrapper {width: 100%; height: 70vh; min-height: 350px; max-height: 700px; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; padding: 1rem; overflow: auto; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box;}
-		@media (prefers-color-scheme: dark) {
-			body {background: #141414; color: #e0e0e0;}
-			.header {border-bottom-color: #333;}
-			.user-info {color: #aaa;}
-			.toolbar {background: #1e1e1e; border-color: #333;}
-			.toolbar .btn {background: #2a2a2a; color: #e0e0e0;}
-			.toolbar .btn:hover {background: #3a3a3a;}
-			.toolbar .btn-download {background: #1b3a20; color: #8ce99a;}
-			.title-input, .logline-input {background: #252525; border-color: #444; color: #e0e0e0;}
-			.textarea-wrapper, .formatted-view {background: #1e1e1e; border-color: #333; color: #e0e0e0;}
-			.ad-banner, .ad-interstitial {background: #1e1e1e; border-color: #333; color: #aaa;}
-			.status {color: #aaa;}
-			.offline-panel .box {background: #1e1e1e; color: #e0e0e0;}
-			.footer {border-top-color: #333; color: #888;}
-			.footer a {color: #7cb3ff;}
-		}
+		.offline-panel li {padding: 0.4rem 0; border-bottom: 1px solid var(--row-border);}
+		.offline-panel a {color: var(--ok-text); text-decoration: none;}
+		.share-panel {margin-bottom: 1rem; padding: 0.75rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; display: none; gap: 0.5rem; align-items: center; flex-wrap: wrap;}
+		.share-panel .share-url {flex: 1; min-width: 200px; padding: 0.4rem 0.6rem; font-size: 0.85rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.word-count {color: var(--muted);}
+		.textarea-wrapper {width: 100%; height: 70vh; min-height: 350px; max-height: 700px; background: var(--card); border: 1px solid var(--border); border-radius: 4px; padding: 1rem; overflow: auto; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box; color: var(--text);}
 		.script-content {white-space: pre-wrap; line-height: 1.5;}
-		.ad-banner {margin: 1rem 0; padding: 0.5rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: #666; font-style: italic; font-size: 0.8rem;}
-		.ad-interstitial {margin: 1rem 0; padding: 0.5rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; height: 220px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: #666; font-style: italic; font-size: 0.8rem;}
+		.ad-banner {margin: 1rem 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
+		.ad-interstitial {margin: 1rem 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 220px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
 		@media (max-width: 500px) {.toolbar {flex-direction: column; align-items: stretch;} .title-input {width: 100%;}}
 	</style>
+	<script>
+		(function () {
+			try {
+				var theme = localStorage.getItem('sw:theme') || 'auto';
+				if (theme === 'dark') document.documentElement.classList.add('dark');
+				if (theme === 'light') document.documentElement.classList.add('light');
+			} catch (e) {}
+		})();
+	</script>
 </head>
 <body>
 	<div class="header">
@@ -185,6 +205,9 @@ var workspaceHTML = `<!doctype html>
 		<button type="button" class="btn" id="import-btn">Import</button>
 		<input type="file" id="file-input" accept=".txt,.fountain,text/plain" hidden>
 		<label class="btn view-toggle"><input type="checkbox" id="format-toggle"> Formatted view</label>
+		<button type="button" class="btn" id="share-btn">Share</button>
+		<button type="button" class="btn" id="history-btn">History</button>
+		<button type="button" class="btn" id="theme-btn" title="Toggle dark mode">🌓</button>
 		<span id="status" class="status"></span>
 		<form method="POST" action="/scripts/{{.Script.ID}}/duplicate" style="display:inline">
 			<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
@@ -193,12 +216,24 @@ var workspaceHTML = `<!doctype html>
 		<a href="/scripts/{{.Script.ID}}/download" class="btn btn-download" id="download-link">Download .txt</a>
 		<a href="/scripts/{{.Script.ID}}/download/pdf" class="btn">Export PDF</a>
 		<a href="/scripts/{{.Script.ID}}/export/fountain" class="btn">Export Fountain</a>
+		<a href="/scripts/{{.Script.ID}}/export/fdx" class="btn">Export FDX</a>
+	</div>
+	<div class="meta-row">
+		<input type="text" id="script-byline" class="meta-input" value="{{.Script.Byline}}" placeholder="Byline (written by…)">
+		<input type="text" id="script-contact" class="meta-input" value="{{.Script.Contact}}" placeholder="Contact (email / phone)">
+		<input type="number" id="word-goal" class="goal-input" value="{{.Script.WordGoal}}" min="0" placeholder="Word goal">
+	</div>
+	<div class="share-panel" id="share-panel">
+		<input type="text" class="share-url" id="share-url" readonly>
+		<button type="button" class="btn" id="share-copy">Copy</button>
+		<button type="button" class="btn btn-danger" id="share-revoke">Stop sharing</button>
+		<button type="button" class="btn" id="share-close">Close</button>
 	</div>
 	<div class="ad-banner" id="ad-banner">{{index .AdSlots "ad-banner"}}</div>
 	<textarea class="textarea-wrapper" id="script-editor" rows="25" placeholder="Start writing your screenplay...">{{.Script.Content}}</textarea>
 	<div class="formatted-view" id="formatted-view" hidden></div>
 	<div class="ad-interstitial" id="ad-interstitial">{{index .AdSlots "ad-interstitial"}}</div>
-	<div class="footer"><span id="word-count" class="word-count"></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
+	<div class="footer"><span id="word-count" class="word-count"></span><span id="goal-area" style="display:none"> &middot; <span class="goal-bar"><span class="fill" id="goal-fill"></span></span> <span id="goal-label"></span></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
 	<script>
 		(function () {
 			var editor = document.getElementById('script-editor');
@@ -213,10 +248,21 @@ var workspaceHTML = `<!doctype html>
 			var LS_KEY = 'sw:script:' + scriptId;
 			var LIST_KEY = 'sw:scripts-list';
 			var loglineInput = document.getElementById('script-logline');
+			var bylineInput = document.getElementById('script-byline');
+			var contactInput = document.getElementById('script-contact');
+			var goalInput = document.getElementById('word-goal');
 			var myScriptsLink = document.getElementById('my-scripts-link');
 			var formatToggle = document.getElementById('format-toggle');
 			var formattedView = document.getElementById('formatted-view');
 			var wordCountEl = document.getElementById('word-count');
+			var goalArea = document.getElementById('goal-area');
+			var goalFill = document.getElementById('goal-fill');
+			var goalLabel = document.getElementById('goal-label');
+			var shareBtn = document.getElementById('share-btn');
+			var sharePanel = document.getElementById('share-panel');
+			var shareUrl = document.getElementById('share-url');
+			var themeBtn = document.getElementById('theme-btn');
+			var historyBtn = document.getElementById('history-btn');
 
 			// --- local cache (hybrid storage: browser-first, server sync) ---
 			function loadLocal() {
@@ -225,12 +271,26 @@ var workspaceHTML = `<!doctype html>
 					return raw ? JSON.parse(raw) : null;
 				} catch (e) { return null; }
 			}
-			function storeLocal(content, title, logline, savedAt) {
+			function currentMeta() {
+				return {
+					title: titleInput.value.trim() || 'Untitled Script',
+					logline: loglineInput.value.trim(),
+					byline: bylineInput.value.trim(),
+					contact: contactInput.value.trim(),
+					wordGoal: parseInt(goalInput.value, 10) || 0
+				};
+			}
+
+			function storeLocal(content, savedAt, meta) {
+				meta = meta || currentMeta();
 				try {
 					localStorage.setItem(LS_KEY, JSON.stringify({
 						content: content,
-						title: title,
-						logline: logline,
+						title: meta.title,
+						logline: meta.logline,
+						byline: meta.byline,
+						contact: meta.contact,
+						wordGoal: meta.wordGoal,
 						savedAt: savedAt
 					}));
 				} catch (e) { /* storage full or blocked: server save still covers us */ }
@@ -239,15 +299,22 @@ var workspaceHTML = `<!doctype html>
 			function saveNow() {
 				clearTimeout(saveTimer);
 				var content = editor.value;
-				var title = titleInput.value.trim() || 'Untitled Script';
-				var logline = loglineInput.value.trim();
+				var meta = currentMeta();
 				return fetch('/scripts/' + scriptId + '/save', {
 					method: 'POST',
 					headers: {
 						'Content-Type': 'application/json',
 						'X-CSRF-Token': csrfToken
 					},
-					body: JSON.stringify({content: content, title: title, logline: logline, csrf: csrfToken})
+					body: JSON.stringify({
+						content: content,
+						title: meta.title,
+						logline: meta.logline,
+						byline: meta.byline,
+						contact: meta.contact,
+						wordGoal: meta.wordGoal,
+						csrf: csrfToken
+					})
 				}).then(function (r) {
 					return r.json().then(function (d) {
 						return {ok: r.ok, d: d};
@@ -257,19 +324,19 @@ var workspaceHTML = `<!doctype html>
 						// Synced: adopt the server timestamp so the cache never
 						// looks newer than the server once it actually synced.
 						serverTs = Number(res.d.updatedAtMs) || Date.now();
-						storeLocal(content, title, logline, serverTs);
+						storeLocal(content, serverTs, meta);
 						statusEl.textContent = 'Saved ✓';
 					} else if (res.d && res.d.status === 'csrf') {
-						storeLocal(content, title, logline, Date.now());
+						storeLocal(content, Date.now(), meta);
 						statusEl.textContent = 'Session expired — reload to continue';
 					} else {
-						storeLocal(content, title, logline, Date.now()); // keep pending
+						storeLocal(content, Date.now(), meta); // keep pending
 						statusEl.textContent = 'Save failed';
 					}
 				}).catch(function () {
 					// Offline: the edit is safe in localStorage and will sync
 					// when connectivity returns.
-					storeLocal(content, title, logline, Date.now());
+					storeLocal(content, Date.now(), meta);
 					statusEl.textContent = 'Offline — saved locally';
 				});
 			}
@@ -279,7 +346,7 @@ var workspaceHTML = `<!doctype html>
 				updateStats();
 				// Write to the local cache immediately so even a tab crash or
 				// a lost network can't lose the keystrokes.
-				storeLocal(editor.value, titleInput.value.trim() || 'Untitled Script', loglineInput.value.trim(), Date.now());
+				storeLocal(editor.value, Date.now());
 				clearTimeout(saveTimer);
 				saveTimer = setTimeout(saveNow, 800);
 			}
@@ -295,16 +362,25 @@ var workspaceHTML = `<!doctype html>
 					editor.value = local.content;
 					if (local.title) titleInput.value = local.title;
 					if (local.logline) loglineInput.value = local.logline;
+					if (local.byline) bylineInput.value = local.byline;
+					if (local.contact) contactInput.value = local.contact;
+					if (local.wordGoal) goalInput.value = local.wordGoal;
 					saveNow();
 				} else if (local.content !== editor.value) {
-					storeLocal(editor.value, titleInput.value.trim() || 'Untitled Script', loglineInput.value.trim(), serverTs);
+					storeLocal(editor.value, serverTs);
 				}
 			})();
 
 			editor.addEventListener('input', scheduleSave);
 			titleInput.addEventListener('input', scheduleSave);
 			loglineInput.addEventListener('input', scheduleSave);
+			bylineInput.addEventListener('input', scheduleSave);
+			contactInput.addEventListener('input', scheduleSave);
+			goalInput.addEventListener('input', scheduleSave);
 			loglineInput.addEventListener('change', saveNow);
+			bylineInput.addEventListener('change', saveNow);
+			contactInput.addEventListener('change', saveNow);
+			goalInput.addEventListener('change', saveNow);
 			titleInput.addEventListener('change', saveNow);
 
 			// Reconnect: flush anything saved while offline.
@@ -372,8 +448,119 @@ var workspaceHTML = `<!doctype html>
 				var words = (editor.value.trim().match(/\S+/g) || []).length;
 				var pages = Math.max(1, Math.round(words / 500));
 				wordCountEl.textContent = words + ' words · ~' + pages + ' pages';
+				var goal = parseInt(goalInput.value, 10) || 0;
+				if (goal > 0) {
+					goalArea.style.display = '';
+					var pct = Math.min(100, Math.round(words / goal * 100));
+					goalFill.style.width = pct + '%';
+					goalLabel.textContent = words + ' / ' + goal + ' words (' + pct + '%)';
+				} else {
+					goalArea.style.display = 'none';
+				}
 			}
 			updateStats();
+
+			// --- sharing (public read-only link) ---
+			shareBtn.addEventListener('click', function () {
+				fetch('/scripts/' + scriptId + '/share', {
+					method: 'POST',
+					headers: {'X-CSRF-Token': csrfToken, 'Content-Type': 'application/json'},
+					body: JSON.stringify({csrf: csrfToken})
+				}).then(function (r) { return r.json(); }).then(function (d) {
+					if (d.url) {
+						shareUrl.value = d.url;
+						sharePanel.style.display = 'flex';
+					} else {
+						statusEl.textContent = 'Share failed';
+					}
+				}).catch(function () { statusEl.textContent = 'Offline — sharing needs a connection'; });
+			});
+			document.getElementById('share-copy').addEventListener('click', function () {
+				shareUrl.select();
+				try { navigator.clipboard.writeText(shareUrl.value); } catch (e) {}
+				statusEl.textContent = 'Link copied';
+			});
+			document.getElementById('share-revoke').addEventListener('click', function () {
+				fetch('/scripts/' + scriptId + '/share/revoke', {
+					method: 'POST',
+					headers: {'X-CSRF-Token': csrfToken, 'Content-Type': 'application/json'},
+					body: JSON.stringify({csrf: csrfToken})
+				}).then(function (r) { return r.json(); }).then(function (d) {
+					shareUrl.value = '';
+					sharePanel.style.display = 'none';
+					statusEl.textContent = 'Share link revoked';
+				}).catch(function () { statusEl.textContent = 'Revoke failed'; });
+			});
+			document.getElementById('share-close').addEventListener('click', function () {
+				sharePanel.style.display = 'none';
+			});
+
+			// --- autosave history (restore any saved version) ---
+			historyBtn.addEventListener('click', function () {
+				fetch('/scripts/' + scriptId + '/history').then(function (r) { return r.json(); }).then(function (versions) {
+					var panel = document.createElement('div');
+					panel.className = 'offline-panel';
+					var items = versions.length
+						? '<ul>' + versions.map(function (v) {
+							return '<li><a href="#" data-version="' + v.id + '">' + escHtml(v.createdAt) + '</a> — ' +
+								escHtml(String(v.words)) + ' words</li>';
+						}).join('') + '</ul>'
+						: '<p>No saved versions yet. Versions are captured each time you pause typing.</p>';
+					panel.innerHTML = '<div class="box"><h3>Version History</h3>' + items +
+						'<p><button type="button" class="btn" id="hist-close">Close</button></p></div>';
+					document.body.appendChild(panel);
+					panel.querySelectorAll('a[data-version]').forEach(function (a) {
+						a.addEventListener('click', function (e) {
+							e.preventDefault();
+							if (!window.confirm('Restore this version? The current text will be kept in history.')) return;
+							fetch('/scripts/' + scriptId + '/restore/' + a.getAttribute('data-version'), {
+								method: 'POST',
+								headers: {'X-CSRF-Token': csrfToken, 'Content-Type': 'application/json'},
+								body: JSON.stringify({csrf: csrfToken})
+							}).then(function (r) { return r.json(); }).then(function (d) {
+								if (d.status === 'ok') { window.location.reload(); }
+								else { statusEl.textContent = 'Restore failed'; }
+							}).catch(function () { statusEl.textContent = 'Offline — restore needs a connection'; });
+						});
+					});
+					panel.querySelector('#hist-close').addEventListener('click', function () { panel.remove(); });
+				}).catch(function () { statusEl.textContent = 'Offline — history needs a connection'; });
+			});
+
+			// --- manual dark-mode toggle (auto → dark → light) ---
+			function applyTheme(mode) {
+				document.documentElement.classList.toggle('dark', mode === 'dark');
+				document.documentElement.classList.toggle('light', mode === 'light');
+				try { localStorage.setItem('sw:theme', mode); } catch (e) {}
+			}
+			themeBtn.addEventListener('click', function () {
+				var current = localStorage.getItem('sw:theme') || 'auto';
+				applyTheme(current === 'auto' ? 'dark' : current === 'dark' ? 'light' : 'auto');
+			});
+
+			// --- keyboard shortcuts ---
+			// Tab: indent. Cmd/Ctrl+B: bold (**…**). Cmd/Ctrl+I: italic (*…*),
+			// using Fountain-style markers that survive plain-text export.
+			editor.addEventListener('keydown', function (e) {
+				if (e.key === 'Tab') {
+					e.preventDefault();
+					var start = editor.selectionStart, end = editor.selectionEnd;
+					editor.value = editor.value.slice(0, start) + '    ' + editor.value.slice(end);
+					editor.selectionStart = editor.selectionEnd = start + 4;
+					scheduleSave();
+					return;
+				}
+				if (!(e.metaKey || e.ctrlKey)) return;
+				var marker = e.key === 'b' ? '**' : e.key === 'i' ? '*' : null;
+				if (!marker) return;
+				e.preventDefault();
+				var start = editor.selectionStart, end = editor.selectionEnd;
+				var sel = editor.value.slice(start, end);
+				editor.value = editor.value.slice(0, start) + marker + sel + marker + editor.value.slice(end);
+				editor.selectionStart = start + marker.length;
+				editor.selectionEnd = end + marker.length;
+				scheduleSave();
+			});
 
 			// --- offline My Scripts ---
 			// The list page caches its data in LIST_KEY; if we're offline,
@@ -468,13 +655,17 @@ var workspaceHTML = `<!doctype html>
 			// unsaved change so nothing is lost.
 			window.addEventListener('beforeunload', function () {
 				clearTimeout(saveTimer);
-				storeLocal(editor.value, titleInput.value.trim() || 'Untitled Script', loglineInput.value.trim(), Date.now());
+				var meta = currentMeta();
+				storeLocal(editor.value, Date.now(), meta);
 				navigator.sendBeacon(
 					'/scripts/' + scriptId + '/save',
 					new Blob([JSON.stringify({
 						content: editor.value,
-						title: titleInput.value.trim() || 'Untitled Script',
-						logline: loglineInput.value.trim(),
+						title: meta.title,
+						logline: meta.logline,
+						byline: meta.byline,
+						contact: meta.contact,
+						wordGoal: meta.wordGoal,
 						csrf: csrfToken
 					})], {type: 'application/json'})
 				);
@@ -491,51 +682,63 @@ var scriptsListHTML = `<!doctype html>
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<title>ScriptWriter | My Scripts</title>
 	<style>
-		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: #fafafa; color: #333;}
-		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid #e0e0e0;}
-		.header h1 {margin: 0; font-size: 1.5rem;}
-		.user-info {color: #666; font-size: 0.9rem;}
-		.btn {display: inline-block; padding: 0.4rem 0.8rem; font-size: 0.85rem; cursor: pointer; border: none; border-radius: 4px; background: #f0f0f0; color: #333; font-family: inherit; text-decoration: none;}
-		.btn:hover {background: #e0e0e0;}
-		.btn-primary {background: #e8f5e9; color: #1b5e20; margin-bottom: 1rem;}
-		.btn-danger {background: #fdecea; color: #b71c1c;}
-		table {width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px;}
-		th, td {text-align: left; padding: 0.6rem 0.8rem; border-bottom: 1px solid #eee; font-size: 0.9rem;}
-		th {background: #fafafa; color: #666; font-weight: 600;}
-		tr:last-child td {border-bottom: none;}
-		.empty {padding: 2rem; text-align: center; color: #888; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px;}
-		.ad-banner {margin: 0 0 1rem; padding: 0.5rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: #666; font-style: italic; font-size: 0.8rem;}
-		.ad-banner a {color: #4285f4;}
-		.logline {color: #888; font-size: 0.8rem; display: block;}
-		.list-actions {margin-bottom: 1rem; display: flex; gap: 0.5rem; align-items: center;}
-		.search-input {width: 100%; box-sizing: border-box; padding: 0.5rem 0.7rem; margin-bottom: 1rem; border: 1px solid #e0e0e0; border-radius: 4px; font-size: 0.9rem; font-family: inherit;}
-		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid #e0e0e0; font-size: 0.8rem; color: #888;}
-		.footer a {color: #4285f4; text-decoration: none;}
-		@media (prefers-color-scheme: dark) {
-			body {background: #141414; color: #e0e0e0;}
-			.header {border-bottom-color: #333;}
-			.user-info {color: #aaa;}
-			.btn {background: #2a2a2a; color: #e0e0e0;}
-			.btn:hover {background: #3a3a3a;}
-			.btn-primary {background: #1b3a20; color: #8ce99a;}
-			.btn-danger {background: #3a1b1b; color: #ff9c9c;}
-			table {background: #1e1e1e; border-color: #333;}
-			th {background: #252525; color: #aaa;}
-			td {border-bottom-color: #2a2a2a;}
-			.empty {background: #1e1e1e; border-color: #333; color: #888;}
-			.ad-banner {background: #1e1e1e; border-color: #333; color: #aaa;}
-			.search-input {background: #252525; border-color: #444; color: #e0e0e0;}
-			.logline {color: #999;}
-			.footer {border-top-color: #333; color: #888;}
-			.footer a {color: #7cb3ff;}
+		:root {
+			--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666;
+			--btn-bg: #f0f0f0; --btn-hover: #e0e0e0; --accent: #4285f4;
+			--ok-bg: #e8f5e9; --ok-text: #1b5e20; --danger-bg: #fdecea; --danger-text: #b71c1c;
+			--input-bg: #fff; --row-border: #eee; --th-bg: #fafafa;
 		}
+		html.dark {
+			--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+			--btn-bg: #2a2a2a; --btn-hover: #3a3a3a; --accent: #7cb3ff;
+			--ok-bg: #1b3a20; --ok-text: #8ce99a; --danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+			--input-bg: #252525; --row-border: #2a2a2a; --th-bg: #252525;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not(.light) {
+				--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+				--btn-bg: #2a2a2a; --btn-hover: #3a3a3a; --accent: #7cb3ff;
+				--ok-bg: #1b3a20; --ok-text: #8ce99a; --danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+				--input-bg: #252525; --row-border: #2a2a2a; --th-bg: #252525;
+			}
+		}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: var(--bg); color: var(--text);}
+		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border);}
+		.header h1 {margin: 0; font-size: 1.5rem;}
+		.user-info {color: var(--muted); font-size: 0.9rem;}
+		.btn {display: inline-block; padding: 0.4rem 0.8rem; font-size: 0.85rem; cursor: pointer; border: none; border-radius: 4px; background: var(--btn-bg); color: var(--text); font-family: inherit; text-decoration: none;}
+		.btn:hover {background: var(--btn-hover);}
+		.btn-primary {background: var(--ok-bg); color: var(--ok-text); margin-bottom: 1rem;}
+		.btn-danger {background: var(--danger-bg); color: var(--danger-text);}
+		table {width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: 4px;}
+		th, td {text-align: left; padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--row-border); font-size: 0.9rem;}
+		th {background: var(--th-bg); color: var(--muted); font-weight: 600;}
+		tr:last-child td {border-bottom: none;}
+		.empty {padding: 2rem; text-align: center; color: var(--muted); background: var(--card); border: 1px solid var(--border); border-radius: 4px;}
+		.ad-banner {margin: 0 0 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
+		.ad-banner a {color: var(--accent);}
+		.logline {color: var(--muted); font-size: 0.8rem; display: block;}
+		.list-actions {margin-bottom: 1rem; display: flex; gap: 0.5rem; align-items: center;}
+		.search-input {width: 100%; box-sizing: border-box; padding: 0.5rem 0.7rem; margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 4px; font-size: 0.9rem; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--muted);}
+		.footer a {color: var(--accent); text-decoration: none;}
 		@media (max-width: 500px) {th:nth-child(3), td:nth-child(3) {display: none;}}
 	</style>
+	<script>
+		(function () {
+			try {
+				var theme = localStorage.getItem('sw:theme') || 'auto';
+				if (theme === 'dark') document.documentElement.classList.add('dark');
+				if (theme === 'light') document.documentElement.classList.add('light');
+			} catch (e) {}
+		})();
+	</script>
 </head>
 <body>
 	<div class="header">
 		<h1>ScriptWriter</h1>
 		<div class="user-info">{{.UserName}}</div>
+		<button type="button" id="theme-btn" class="btn" title="Toggle theme">Theme</button>
 		<a href="/logout" class="btn">Logout</a>
 	</div>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
@@ -589,6 +792,17 @@ var scriptsListHTML = `<!doctype html>
 				}
 			});
 		});
+		// Manual dark-mode toggle (auto → dark → light).
+		var themeBtn = document.getElementById('theme-btn');
+		if (themeBtn) {
+			themeBtn.addEventListener('click', function () {
+				var current = localStorage.getItem('sw:theme') || 'auto';
+				var mode = current === 'auto' ? 'dark' : current === 'dark' ? 'light' : 'auto';
+				document.documentElement.classList.toggle('dark', mode === 'dark');
+				document.documentElement.classList.toggle('light', mode === 'light');
+				try { localStorage.setItem('sw:theme', mode); } catch (e) {}
+			});
+		}
 		// Live search/filter by title or logline.
 		var searchInput = document.getElementById('search-input');
 		if (searchInput) {
@@ -610,25 +824,47 @@ var loginHTML = `<!doctype html>
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<title>ScriptWriter | Login</title>
 	<style>
-		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: #fafafa; color: #333;}
-		.login-container {max-width: 420px; margin: 2rem auto; padding: 2rem; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.1);}
-		h1 {text-align: center; margin-bottom: 1.5rem; color: #333;}
-		.site-logo {text-align: center; margin-bottom: 1.5rem; color: #4285f4; font-weight: bold; font-size: 1.8rem;}
-		.btn {display: block; width: 100%; padding: 0.85rem; margin: 0.5rem 0; font-size: 1rem; font-family: inherit; cursor: pointer; border: none; border-radius: 4px; background: #4285f4; color: #fff; font-weight: bold; margin-top: 1rem;}
-		.btn-google {background: #4285f4; color: #fff; margin-top: 1rem; width: 100%;}
-		.btn-google:hover {background: #357ae8;}
-		.ad-banner {max-width: 420px; margin: 1.5rem auto 0; padding: 0.5rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: #666; font-style: italic; font-size: 0.8rem;}
-		.ad-banner a {color: #4285f4;}
-		.footer {max-width: 420px; margin: 1.5rem auto 0; font-size: 0.8rem; color: #888; text-align: center;}
-		.footer a {color: #4285f4; text-decoration: none;}
-		@media (prefers-color-scheme: dark) {
-			body {background: #141414; color: #e0e0e0;}
-			.login-container {background: #1e1e1e; border-color: #333; box-shadow: 0 2px 8px rgba(0,0,0,0.5);}
-			.ad-banner {background: #1e1e1e; border-color: #333; color: #aaa;}
-			.footer {color: #888;}
-			.footer a {color: #7cb3ff;}
+		:root {
+			--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666;
+			--btn-bg: #4285f4; --btn-hover: #357ae8; --accent: #4285f4;
+			--ok-bg: #e8f5e9; --ok-text: #1b5e20; --danger-bg: #fdecea; --danger-text: #b71c1c;
+			--input-bg: #fff; --row-border: #eee;
 		}
+		html.dark {
+			--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+			--btn-bg: #4285f4; --btn-hover: #357ae8; --accent: #7cb3ff;
+			--ok-bg: #1b3a20; --ok-text: #8ce99a; --danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+			--input-bg: #252525; --row-border: #2a2a2a;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not(.light) {
+				--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+				--btn-bg: #4285f4; --btn-hover: #357ae8; --accent: #7cb3ff;
+				--ok-bg: #1b3a20; --ok-text: #8ce99a; --danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+				--input-bg: #252525; --row-border: #2a2a2a;
+			}
+		}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text);}
+		.login-container {max-width: 420px; margin: 2rem auto; padding: 2rem; border: 1px solid var(--border); border-radius: 8px; background: var(--card); box-shadow: 0 2px 8px rgba(0,0,0,0.1);}
+		h1 {text-align: center; margin-bottom: 1.5rem; color: var(--text);}
+		.site-logo {text-align: center; margin-bottom: 1.5rem; color: var(--accent); font-weight: bold; font-size: 1.8rem;}
+		.btn {display: block; width: 100%; padding: 0.85rem; margin: 0.5rem 0; font-size: 1rem; font-family: inherit; cursor: pointer; border: none; border-radius: 4px; background: var(--btn-bg); color: #fff; font-weight: bold; margin-top: 1rem;}
+		.btn-google {background: var(--btn-bg); color: #fff; margin-top: 1rem; width: 100%;}
+		.btn-google:hover {background: var(--btn-hover);}
+		.ad-banner {max-width: 420px; margin: 1.5rem auto 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
+		.ad-banner a {color: var(--accent);}
+		.footer {max-width: 420px; margin: 1.5rem auto 0; font-size: 0.8rem; color: var(--muted); text-align: center;}
+		.footer a {color: var(--accent); text-decoration: none;}
 	</style>
+	<script>
+		(function () {
+			try {
+				var theme = localStorage.getItem('sw:theme') || 'auto';
+				if (theme === 'dark') document.documentElement.classList.add('dark');
+				if (theme === 'light') document.documentElement.classList.add('light');
+			} catch (e) {}
+		})();
+	</script>
 </head>
 <body>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
@@ -842,7 +1078,7 @@ func handleCallback(w http.ResponseWriter, r *http.Request) {
 	if legacy := getSession(r); legacy != nil && legacy.UserID == 0 && legacy.Script != "" {
 		id, err := store.CreateScript(userID, "Imported Script")
 		if err == nil {
-			_, _ = store.SaveScript(userID, id, "Imported Script", "", legacy.Script)
+			_, _ = store.SaveScript(userID, id, ScriptUpdate{Title: "Imported Script", Content: legacy.Script})
 		}
 	}
 
@@ -962,16 +1198,35 @@ func handleSaveScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var payload struct {
-		Content string `json:"content"`
-		Title   string `json:"title"`
-		Logline string `json:"logline"`
+		Content  string `json:"content"`
+		Title    string `json:"title"`
+		Logline  string `json:"logline"`
+		Byline   string `json:"byline"`
+		Contact  string `json:"contact"`
+		WordGoal int64  `json:"wordGoal"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		json.NewEncoder(w).Encode(map[string]string{"status": "error", "message": "invalid json"})
 		return
 	}
+	if payload.WordGoal < 0 {
+		payload.WordGoal = 0
+	}
 
-	rows, err := store.SaveScript(s.UserID, id, payload.Title, payload.Logline, payload.Content)
+	// Autosave history: snapshot the previous state before overwriting it, so
+	// the writer can always undo back to a prior save.
+	if current, err := store.GetScript(s.UserID, id); err == nil && current != nil && current.Content != payload.Content {
+		_, _ = store.AddVersion(s.UserID, id, current.Title, current.Content)
+	}
+
+	rows, err := store.SaveScript(s.UserID, id, ScriptUpdate{
+		Title:    payload.Title,
+		Logline:  payload.Logline,
+		Byline:   payload.Byline,
+		Contact:  payload.Contact,
+		WordGoal: payload.WordGoal,
+		Content:  payload.Content,
+	})
 	if err != nil {
 		renderError(w, http.StatusInternalServerError, "Failed to save: "+err.Error())
 		return
@@ -1171,6 +1426,259 @@ func handleExportAll(w http.ResponseWriter, r *http.Request) {
 	zw.Close()
 }
 
+func handleExportFDX(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	script, err := store.GetScript(s.UserID, id)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load script: "+err.Error())
+		return
+	}
+	if script == nil {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+
+	fdx := formatForFDX(script)
+	filename := slugify(script.Title) + ".fdx"
+	w.Header().Set("Content-Type", "application/xml")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(fdx)))
+	w.Write(fdx)
+}
+
+// shareBaseURL reconstructs the public base URL for share links, honoring a
+// TLS-terminating proxy's X-Forwarded-Proto.
+func shareBaseURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+// handleShareCreate generates (or returns the existing) share token and
+// returns the public link as JSON. POST + CSRF only.
+func handleShareCreate(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid csrf"})
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	script, err := store.GetScript(s.UserID, id)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load script: "+err.Error())
+		return
+	}
+	if script == nil {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	token := script.ShareToken
+	if token == "" {
+		token = generateOAuthState()
+		if token == "" {
+			// rand.Read failed; refuse rather than mint an empty token.
+			renderError(w, http.StatusInternalServerError, "Failed to create share link")
+			return
+		}
+		if n, err := store.SetShareToken(s.UserID, id, token); err != nil || n == 0 {
+			renderError(w, http.StatusInternalServerError, "Failed to create share link")
+			return
+		}
+	}
+	json.NewEncoder(w).Encode(map[string]string{
+		"url":   shareBaseURL(r) + "/share/" + token,
+		"token": token,
+	})
+}
+
+// handleShareRevoke clears the share token so the public link dies. POST +
+// CSRF only.
+func handleShareRevoke(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid csrf"})
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	if _, err := store.SetShareToken(s.UserID, id, ""); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to revoke share link")
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]string{"url": ""})
+}
+
+// handleSharePage renders the public read-only view of a shared script. No
+// authentication — the token is the capability.
+func handleSharePage(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	if token == "" {
+		renderError(w, http.StatusNotFound, "Not found")
+		return
+	}
+	script, err := store.GetScriptByShareToken(token)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load script")
+		return
+	}
+	if script == nil {
+		renderError(w, http.StatusNotFound, "Not found — this link may have been revoked")
+		return
+	}
+	data := ShareData{
+		Title:       script.Title,
+		Byline:      script.Byline,
+		Logline:     script.Logline,
+		Formatted:   formatForTxt(script.Content),
+		DownloadURL: "/share/" + token + "/download",
+	}
+	w.Header().Set("Content-Type", "text/html")
+	sharePageTmpl.Execute(w, data)
+}
+
+// handleShareDownload serves the formatted .txt for a shared script.
+func handleShareDownload(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	script, err := store.GetScriptByShareToken(token)
+	if err != nil || script == nil {
+		renderError(w, http.StatusNotFound, "Not found")
+		return
+	}
+	output := formatForTxt(script.Content)
+	filename := slugify(script.Title) + ".txt"
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(output)))
+	io.WriteString(w, output)
+}
+
+// handleHistory returns the autosave version list for a script as JSON.
+func handleHistory(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	versions, err := store.ListVersions(s.UserID, id)
+	if errors.Is(err, errNotFound) {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load history: "+err.Error())
+		return
+	}
+	type vJSON struct {
+		ID        int64  `json:"id"`
+		Title     string `json:"title"`
+		CreatedAt string `json:"createdAt"`
+		Words     int    `json:"words"`
+	}
+	out := make([]vJSON, 0, len(versions))
+	for _, v := range versions {
+		out = append(out, vJSON{
+			ID:        v.ID,
+			Title:     v.Title,
+			CreatedAt: v.CreatedAt.Format("Jan 02, 2006 15:04"),
+			Words:     wordCount(v.Content),
+		})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(out)
+}
+
+// handleRestore rolls the script back to a saved version's content. POST +
+// CSRF only. Restoring keeps the current title/logline/etc.; only the text
+// is replaced (which itself snapshots the current state as a new version,
+// so the restore is undoable).
+func handleRestore(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		renderError(w, http.StatusForbidden, "Invalid CSRF token")
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	versionID, err := strconv.ParseInt(r.PathValue("version"), 10, 64)
+	if err != nil || versionID <= 0 {
+		renderError(w, http.StatusNotFound, "Version not found")
+		return
+	}
+	v, err := store.GetVersion(s.UserID, id, versionID)
+	if errors.Is(err, errNotFound) {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load version: "+err.Error())
+		return
+	}
+	if v == nil {
+		renderError(w, http.StatusNotFound, "Version not found")
+		return
+	}
+	current, err := store.GetScript(s.UserID, id)
+	if err != nil || current == nil {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	// Snapshot the current state before overwriting it, so the restore itself
+	// is undoable from history.
+	if current.Content != v.Content {
+		_, _ = store.AddVersion(s.UserID, id, current.Title, current.Content)
+	}
+	if _, err := store.SaveScript(s.UserID, id, ScriptUpdate{
+		Title:    current.Title,
+		Logline:  current.Logline,
+		Byline:   current.Byline,
+		Contact:  current.Contact,
+		WordGoal: current.WordGoal,
+		Content:  v.Content,
+	}); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to restore: "+err.Error())
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
+// wordCount counts whitespace-separated words, mirroring the client count.
+func wordCount(text string) int {
+	return len(strings.Fields(text))
+}
+
 func handleExportFountain(w http.ResponseWriter, r *http.Request) {
 	s := requireUser(w, r)
 	if s == nil {
@@ -1227,19 +1735,36 @@ var legalPageTmpl = template.Must(template.New("legal").Parse(`<!doctype html>
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<title>ScriptWriter | {{.Title}}</title>
 	<style>
-		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: #fafafa; color: #333; line-height: 1.6;}
-		.legal {max-width: 720px; margin: 0 auto; background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; padding: 2rem;}
+		:root {
+			--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666;
+			--accent: #4285f4;
+		}
+		html.dark {
+			--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+			--accent: #7cb3ff;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not(.light) {
+				--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+				--accent: #7cb3ff;
+			}
+		}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text); line-height: 1.6;}
+		.legal {max-width: 720px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 2rem;}
 		h1 {margin-top: 0;}
 		h2 {font-size: 1.1rem; margin-top: 1.5rem;}
-		.footer {max-width: 720px; margin: 1.5rem auto 0; font-size: 0.8rem; color: #888; text-align: center;}
-		.footer a {color: #4285f4; text-decoration: none;}
-		@media (prefers-color-scheme: dark) {
-			body {background: #141414; color: #e0e0e0;}
-			.legal {background: #1e1e1e; border-color: #333;}
-			.footer {color: #888;}
-			.footer a {color: #7cb3ff;}
-		}
+		.footer {max-width: 720px; margin: 1.5rem auto 0; font-size: 0.8rem; color: var(--muted); text-align: center;}
+		.footer a {color: var(--accent); text-decoration: none;}
 	</style>
+	<script>
+		(function () {
+			try {
+				var theme = localStorage.getItem('sw:theme') || 'auto';
+				if (theme === 'dark') document.documentElement.classList.add('dark');
+				if (theme === 'light') document.documentElement.classList.add('light');
+			} catch (e) {}
+		})();
+	</script>
 </head>
 <body>
 	<div class="legal">
@@ -1299,6 +1824,69 @@ func handleLegal(page string) http.HandlerFunc {
 	}
 }
 
+// ShareData is the model for the public read-only share page.
+type ShareData struct {
+	Title      string
+	Byline     string
+	Logline    string
+	Formatted  string
+	DownloadURL string
+}
+
+var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>{{.Title}} | ScriptWriter</title>
+	<style>
+		:root {
+			--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666;
+			--accent: #4285f4; --ok-bg: #e8f5e9; --ok-text: #1b5e20;
+		}
+		html.dark {
+			--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+			--accent: #7cb3ff; --ok-bg: #1b3a20; --ok-text: #8ce99a;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not(.light) {
+				--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+				--accent: #7cb3ff; --ok-bg: #1b3a20; --ok-text: #8ce99a;
+			}
+		}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text); line-height: 1.5;}
+		.share {max-width: 760px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 2rem;}
+		h1 {text-align: center; margin: 0 0 0.25rem; text-transform: uppercase; font-size: 1.4rem;}
+		.byline {text-align: center; color: var(--muted); margin: 0 0 1rem;}
+		.logline {text-align: center; font-style: italic; color: var(--muted); margin: 0 0 1.5rem;}
+		pre {font-family: "Courier New", monospace; font-size: 0.95rem; white-space: pre-wrap; word-wrap: break-word; margin: 0;}
+		.actions {text-align: center; margin: 1.5rem 0 0;}
+		.btn {display: inline-block; padding: 0.5rem 1rem; border-radius: 4px; background: var(--ok-bg); color: var(--ok-text); text-decoration: none; font-size: 0.9rem;}
+		.footer {max-width: 760px; margin: 1.5rem auto 0; font-size: 0.8rem; color: var(--muted); text-align: center;}
+		.footer a {color: var(--accent); text-decoration: none;}
+	</style>
+	<script>
+		(function () {
+			try {
+				var theme = localStorage.getItem('sw:theme') || 'auto';
+				if (theme === 'dark') document.documentElement.classList.add('dark');
+				if (theme === 'light') document.documentElement.classList.add('light');
+			} catch (e) {}
+		})();
+	</script>
+</head>
+<body>
+	<div class="share">
+		<h1>{{.Title}}</h1>
+		{{if .Byline}}<p class="byline">{{.Byline}}</p>{{end}}
+		{{if .Logline}}<p class="logline">{{.Logline}}</p>{{end}}
+		<pre>{{.Formatted}}</pre>
+		<div class="actions"><a class="btn" href="{{.DownloadURL}}">Download .txt</a></div>
+	</div>
+	<div class="footer"><a href="/">ScriptWriter</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
+</body>
+</html>`))
+
 // statusRecorder captures the response status so the logging middleware can
 // report it.
 type statusRecorder struct {
@@ -1347,7 +1935,14 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /scripts/{id}/download", handleDownloadScript)
 	mux.HandleFunc("GET /scripts/{id}/download/pdf", handleDownloadPDF)
 	mux.HandleFunc("GET /scripts/{id}/export/fountain", handleExportFountain)
+	mux.HandleFunc("GET /scripts/{id}/export/fdx", handleExportFDX)
 	mux.HandleFunc("GET /scripts/export-all", handleExportAll)
+	mux.HandleFunc("POST /scripts/{id}/share", handleShareCreate)
+	mux.HandleFunc("POST /scripts/{id}/share/revoke", handleShareRevoke)
+	mux.HandleFunc("GET /scripts/{id}/history", handleHistory)
+	mux.HandleFunc("POST /scripts/{id}/restore/{version}", handleRestore)
+	mux.HandleFunc("GET /share/{token}", handleSharePage)
+	mux.HandleFunc("GET /share/{token}/download", handleShareDownload)
 	return mux
 }
 

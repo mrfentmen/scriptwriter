@@ -97,28 +97,24 @@ and export to .txt to continue in a text file."
    page estimate, and **Export all** (every script as a formatted .txt in
    one .zip) all shipped. List shows title + logline + updated time.
 
-## Phase 2 — The actual product (the user-facing promise)
-
-The core promise is "write movie scripts in script format, auto-formatted,
-and export to .txt to continue in a text file." Today the app stores text
-and exports it readably, but it does not *format as you type*.
-
-7. **Live screenplay formatting in the editor.** The textarea should render
-   scene headings, character cues, and dialogue with proper styling (centered
-   character names, indented dialogue) as the user types, with a toggle to
-   switch between "source" and "formatted" views. This is the feature that
-   makes the site feel like a screenplay tool rather than a notepad.
-   Acceptance: typing `INT. KITCHEN - DAY` styles it as a heading instantly;
-   the raw text is never altered by the view layer.
-8. **Better import.** Importing a .txt currently dumps the file into the
-   editor. It should attempt to *detect* screenplay elements on import and
-   normalize them, while keeping everything the user typed. Acceptance:
-   importing a plain .txt marks up scene headings and cues without dropping
-   lines.
-9. **Script metadata + organization.** A title, logline, and maybe a "last
-   edited" sort already exist; add duplicate and export-all. Acceptance:
-   users can find, rename, duplicate, and download any of their scripts in
-   two clicks.
+9b. **Share, history, FDX, title page, goals, shortcuts — DONE.** The
+    writer's-workbench layer landed in one batch, all verified by
+    `TestShareHistoryFDXAndWordGoal`:
+    - **Read-only share links.** `/share/{token}` renders a formatted view
+      + `.txt` download for anyone with the link; revoke kills it (404).
+    - **Autosave version history.** Every save snapshots the previous state
+      (capped); history lists them, restore rolls back and is itself
+      undoable. Owner-gated (404 for non-owners).
+    - **FDX export.** Final Draft XML — the industry standard — with the
+      same line classification as every other export.
+    - **PDF title page.** Title/byline/contact/logline lead the PDF on a
+      centered page before the script.
+    - **Word goal.** Set a target; the footer shows a live progress bar.
+    - **Keyboard shortcuts.** Tab indents; Cmd/Ctrl+B and Cmd/Ctrl+I insert
+      Fountain bold/italic markers that survive plain-text export.
+    - **Manual dark-mode toggle.** CSS custom properties everywhere, a
+      pre-paint script, and auto → dark → light toggle buttons on the
+      workspace and list (OS dark stays the default).
 
 ## Phase 3 — Monetization and scale
 

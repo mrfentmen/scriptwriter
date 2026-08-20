@@ -77,35 +77,78 @@ func contentStream(lines []string) string {
 	return b.String()
 }
 
-// formatScriptPDF renders a script as a multi-page PDF. The title is shown
-// on the first page; content is the same formatted layout as the .txt
-// export.
+// center pads a line to the page width so it reads as centered in a
+// monospace PDF.
+func center(line string, width int) string {
+	if len(line) >= width {
+		return line
+	}
+	return strings.Repeat(" ", (width-len(line))/2) + line
+}
+
+// chunk splits a block into pages of at most pdfLinesPerPage lines.
+func chunk(block []string) [][]string {
+	var pages [][]string
+	if len(block) == 0 {
+		return [][]string{{}}
+	}
+	for i := 0; i < len(block); i += pdfLinesPerPage {
+		end := i + pdfLinesPerPage
+		if end > len(block) {
+			end = len(block)
+		}
+		pages = append(pages, block[i:end])
+	}
+	return pages
+}
+
+// formatScriptPDF renders a script as a multi-page PDF. When the script has
+// any title-page metadata (title, byline, contact, logline), a centered
+// title page is emitted first and the script starts on a fresh page.
+// Otherwise the title leads page one. Content is the same formatted layout
+// as the .txt export.
 func formatScriptPDF(script *Script) []byte {
 	title := strings.ToUpper(strings.TrimSpace(script.Title))
-	raw := formatForTxt(script.Content)
+	byline := strings.TrimSpace(script.Byline)
+	contact := strings.TrimSpace(script.Contact)
+	logline := strings.TrimSpace(script.Logline)
 
-	var wrapped []string
+	// Title-page block.
+	titleBlock := []string{}
 	if title != "" {
-		wrapped = append(wrapped, title, "")
-	}
-	for _, ln := range strings.Split(raw, "\n") {
-		wrapped = append(wrapped, wrapLine(ln, pdfCharsPerLine)...)
-	}
-	for len(wrapped) > 0 && wrapped[len(wrapped)-1] == "" {
-		wrapped = wrapped[:len(wrapped)-1]
+		titleBlock = append(titleBlock, "")
+		titleBlock = append(titleBlock, center(title, pdfCharsPerLine))
+		if byline != "" {
+			titleBlock = append(titleBlock, center(byline, pdfCharsPerLine))
+		}
+		if contact != "" {
+			titleBlock = append(titleBlock, center(contact, pdfCharsPerLine))
+		}
+		if logline != "" {
+			titleBlock = append(titleBlock, "")
+			titleBlock = append(titleBlock, wrapLine(logline, pdfCharsPerLine)...)
+		}
+		titleBlock = append(titleBlock, "")
 	}
 
-	var pages [][]string
-	if len(wrapped) == 0 {
+	raw := formatForTxt(script.Content)
+	var contentLines []string
+	for _, ln := range strings.Split(raw, "\n") {
+		contentLines = append(contentLines, wrapLine(ln, pdfCharsPerLine)...)
+	}
+	for len(contentLines) > 0 && contentLines[len(contentLines)-1] == "" {
+		contentLines = contentLines[:len(contentLines)-1]
+	}
+
+	pages := [][]string{}
+	if len(titleBlock) > 0 {
+		pages = append(pages, chunk(titleBlock)...)
+	}
+	if len(contentLines) > 0 {
+		pages = append(pages, chunk(contentLines)...)
+	}
+	if len(pages) == 0 {
 		pages = [][]string{{}}
-	} else {
-		for i := 0; i < len(wrapped); i += pdfLinesPerPage {
-			end := i + pdfLinesPerPage
-			if end > len(wrapped) {
-				end = len(wrapped)
-			}
-			pages = append(pages, wrapped[i:end])
-		}
 	}
 
 	var sb strings.Builder

@@ -123,7 +123,7 @@ func TestStoreUserAndScriptCRUD(t *testing.T) {
 	}
 
 	// Save + read back (title, logline, content)
-	if _, err := store.SaveScript(userID, id, "Renamed", "A logline here.", "INT. ROOM - DAY\nHI\nHello"); err != nil {
+	if _, err := store.SaveScript(userID, id, ScriptUpdate{Title: "Renamed", Logline: "A logline here.", Content: "INT. ROOM - DAY\nHI\nHello"}); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	got, err := store.GetScript(userID, id)
@@ -152,7 +152,7 @@ func TestStoreUserAndScriptCRUD(t *testing.T) {
 	if got, _ := store.GetScript(other, id); got != nil {
 		t.Error("other user could read the script")
 	}
-	if n, _ := store.SaveScript(other, id, "x", "", "y"); n != 0 {
+	if n, _ := store.SaveScript(other, id, ScriptUpdate{Title: "x", Content: "y"}); n != 0 {
 		t.Error("other user could modify the script")
 	}
 	if dupID, _ := store.DuplicateScript(other, id); dupID != 0 {
@@ -595,6 +595,161 @@ func TestRateLimiter(t *testing.T) {
 	time.Sleep(2 * time.Millisecond)
 	if !rl2.allow(1) {
 		t.Error("a new window should allow again")
+	}
+}
+
+func TestShareHistoryFDXAndWordGoal(t *testing.T) {
+	userID := mustCreateUser(t, "sub-share", "share@example.com", "Share User")
+	cookie, csrf := authCookieWithCSRF(userID, "Share User")
+
+	id := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, id, "Shared Flick", "A logline.", "INT. ROOM - DAY\nJOHN\nFirst draft.\nEXT. PARK - NIGHT\nSecond draft.")
+
+	// Word goal survives save
+	body := fmt.Sprintf(`{"title":"Shared Flick","logline":"A logline.","content":"INT. ROOM - DAY\nJOHN\nFirst draft.","byline":"Jane Doe","contact":"jane@example.com","wordGoal":1000}`)
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/save", id), strings.NewReader(body))
+	req.AddCookie(cookie)
+	req.Header.Set("X-CSRF-Token", csrf)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save with wordGoal: expected 200, got %d", rec.Code)
+	}
+	sc, err := store.GetScript(userID, id)
+	if err != nil || sc == nil {
+		t.Fatalf("get after wordGoal save: %v", err)
+	}
+	if sc.WordGoal != 1000 || sc.Byline != "Jane Doe" || sc.Contact != "jane@example.com" {
+		t.Errorf("wordGoal/byline/contact not persisted: goal=%d byline=%q contact=%q", sc.WordGoal, sc.Byline, sc.Contact)
+	}
+
+	// Workspace exposes the goal inputs and theme toggle
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d", id), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	html := rec.Body.String()
+	for _, want := range []string{"word-goal", "goal-fill", "theme-btn", "history-btn", "share-btn", "export/fdx"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("workspace missing %q", want)
+		}
+	}
+
+	// Share: create → public page + download → revoke → dead
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/share", id), strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	var shareResp struct {
+		URL   string `json:"url"`
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &shareResp); err != nil || shareResp.Token == "" {
+		t.Fatalf("share create: %s", rec.Body.String())
+	}
+	if !strings.HasSuffix(shareResp.URL, "/share/"+shareResp.Token) {
+		t.Errorf("share url malformed: %q", shareResp.URL)
+	}
+
+	// Public page, no cookie
+	req = httptest.NewRequest(http.MethodGet, "/share/"+shareResp.Token, nil)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Shared Flick") {
+		t.Fatalf("share page: expected 200 with title, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "First draft.") {
+		t.Errorf("share page missing content")
+	}
+
+	// Public download, no cookie
+	req = httptest.NewRequest(http.MethodGet, "/share/"+shareResp.Token+"/download", nil)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "First draft.") {
+		t.Fatalf("share download: expected 200 with content, got %d", rec.Code)
+	}
+
+	// Revoke kills the link
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/share/revoke", id), strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("share revoke: expected 200, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/share/"+shareResp.Token, nil)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("share page after revoke: expected 404, got %d", rec.Code)
+	}
+
+	// History: each save snapshots the previous state; restore rolls back
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/history", id), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	var versions []map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &versions); err != nil || len(versions) == 0 {
+		t.Fatalf("history: expected versions, got %s (err %v)", rec.Body.String(), err)
+	}
+	v0 := int64(versions[0]["id"].(float64))
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/restore/%d", id, v0), strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	var restoreResp map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &restoreResp); err != nil || restoreResp["status"] != "ok" {
+		t.Fatalf("restore: %s", rec.Body.String())
+	}
+	sc, err = store.GetScript(userID, id)
+	if err != nil || sc == nil {
+		t.Fatalf("get after restore: %v", err)
+	}
+	if !strings.Contains(sc.Content, "First draft.") || !strings.Contains(sc.Content, "Second draft.") {
+		t.Errorf("restore did not restore earlier full content: %q", sc.Content)
+	}
+
+	// History is owner-gated
+	evil := mustCreateUser(t, "sub-evil2", "evil2@example.com", "Evil 2")
+	evilCookie := authCookie(evil, "Evil 2")
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/history", id), nil)
+	req.AddCookie(evilCookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("history for other user: expected 404, got %d", rec.Code)
+	}
+
+	// FDX export
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/export/fdx", id), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("fdx: expected 200, got %d", rec.Code)
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename="shared-flick.fdx"`) {
+		t.Errorf("fdx filename wrong: %q", cd)
+	}
+	if !strings.Contains(rec.Body.String(), "FinalDraft") || !strings.Contains(rec.Body.String(), "First draft.") {
+		t.Errorf("fdx body missing FinalDraft structure or content")
+	}
+
+	// PDF title page carries title + byline
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/download/pdf", id), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "%PDF-") {
+		t.Fatalf("pdf: expected 200 PDF, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "Jane Doe") || !strings.Contains(rec.Body.String(), "SHARED FLICK") {
+		t.Errorf("pdf title page missing byline/title")
 	}
 }
 

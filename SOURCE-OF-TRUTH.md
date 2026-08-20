@@ -26,10 +26,13 @@ local-first storage (offline editing + server sync, $0), DB-backed OAuth
 state (logins survive restarts), CSRF tokens, per-user rate limiting,
 `/healthz`, `log/slog` request logging, `scripts/backup.sh`, a CI workflow,
 loglines + duplicate, an offline scripts list, a formatted editor view, an
-AdSense env-flag, and privacy/terms pages. Remaining: smart import, a
-`LICENSE`, an external uptime monitor, multi-instance Postgres (only if
-traffic demands), and — critically — actually deploying it (README has the
-steps). The full checklist is in `ROADMAP.md` and `TASKS-SPEC.md`.
+AdSense env-flag, privacy/terms pages, PDF + FDX export, export-all zip,
+smart import, list search, dark mode with a manual toggle, a word count +
+word-goal progress bar, keyboard shortcuts (Tab, Cmd/Ctrl+B/I), read-only
+share links, and autosave version history with restore. Remaining: an
+external uptime monitor, multi-instance Postgres (only if traffic demands),
+and — critically — actually deploying it (README has the steps). The full
+checklist is in `ROADMAP.md` and `TASKS-SPEC.md`.
 
 ## Running it
 
@@ -101,7 +104,14 @@ go vet ./...
 | GET | `/scripts/{id}/download` | `handleDownloadScript` | required + owner |
 | GET | `/scripts/{id}/download/pdf` | `handleDownloadPDF` | required + owner |
 | GET | `/scripts/{id}/export/fountain` | `handleExportFountain` | required + owner |
+| GET | `/scripts/{id}/export/fdx` | `handleExportFDX` | required + owner (Final Draft XML) |
 | GET | `/scripts/export-all` | `handleExportAll` | required (zip of all scripts) |
+| POST | `/scripts/{id}/share` | `handleShareCreate` | required + owner + CSRF |
+| POST | `/scripts/{id}/share/revoke` | `handleShareRevoke` | required + owner + CSRF |
+| GET | `/scripts/{id}/history` | `handleHistory` | required + owner (version list) |
+| POST | `/scripts/{id}/restore/{version}` | `handleRestore` | required + owner + CSRF |
+| GET | `/share/{token}` | `handleSharePage` | public (token is the capability) |
+| GET | `/share/{token}/download` | `handleShareDownload` | public (token is the capability) |
 
 "required + owner" means: no session → 302 to `/`; session but not the
 script's owner → 404.
@@ -110,12 +120,13 @@ script's owner → 404.
 
 | File | Role |
 |------|------|
-| `main.go` | Routes, handlers, session signing, templates (workspace, list, login, legal), slog logging |
-| `db.go` | `Store` — SQLite schema and all persistence (incl. logline, oauth_state) |
+| `main.go` | Routes, handlers, session signing, templates (workspace, list, login, legal, share), slog logging |
+| `db.go` | `Store` — SQLite schema and all persistence (users, scripts, oauth_state, script_versions) |
 | `format.go` | `formatForTxt` — lossless screenplay layout for .txt export |
-| `pdf.go` | Dependency-free Courier-12pt PDF writer for `.pdf` export |
+| `pdf.go` | Dependency-free Courier-12pt PDF writer + title page for `.pdf` export |
+| `fdx.go` | Final Draft XML exporter (`formatForFDX`) |
 | `ratelimit.go` | Per-user fixed-window limiter for the save endpoint |
-| `e2e_test.go` | The enforcement arm: lifecycle, ownership, losslessness, OAuth, CSRF, rate limit, health, legal |
+| `e2e_test.go` | The enforcement arm: lifecycle, ownership, losslessness, OAuth, CSRF, rate limit, health, legal, share, history, FDX, PDF title |
 | `Dockerfile` | Static alpine image, copies all `*.go`, builds `scriptwriting-app` |
 | `Makefile` | `make dev/test/vet/backup/docker` |
 | `scripts/backup.sh` | Consistent SQLite snapshot + integrity check + retention |
@@ -132,10 +143,15 @@ script's owner → 404.
 ```sql
 users(id INTEGER PK, google_sub TEXT UNIQUE, email TEXT, name TEXT, created_at TEXT);
 scripts(id INTEGER PK, user_id INTEGER REFERENCES users(id), title TEXT,
-        logline TEXT DEFAULT '', content TEXT, created_at TEXT, updated_at TEXT);
--- index: scripts(user_id, updated_at DESC); PRAGMA journal_mode=WAL
+        logline TEXT DEFAULT '', byline TEXT DEFAULT '', contact TEXT DEFAULT '',
+        word_goal INTEGER DEFAULT 0, share_token TEXT,
+        content TEXT, created_at TEXT, updated_at TEXT);
+-- index: scripts(user_id, updated_at DESC); partial: scripts(share_token) where not empty
 
-oauth_state(state TEXT PK, created_at TEXT); -- 15-min TTL, purged on save
+oauth_state(state TEXT PK, created_at TEXT);       -- 15-min TTL, purged on save
+script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELETE CASCADE,
+               title TEXT, content TEXT, created_at TEXT);  -- capped at maxVersionsPerScript
+-- PRAGMA journal_mode=WAL
 ```
 
 ## Key decisions (and why)
@@ -177,6 +193,21 @@ oauth_state(state TEXT PK, created_at TEXT); -- 15-min TTL, purged on save
    freshness + single-use claim in a single statement). In-flight logins
    survive server restarts, and multiple instances sharing the DB can all
    serve callbacks without racing.
+8b. **Share tokens are capabilities.** A random 128-bit token in
+    `scripts.share_token` IS the access key to the public `/share/{token}`
+    page (formatted read-only + `.txt` download). Revoking clears it. The
+    token is minted via the same crypto/rand source as OAuth state and the
+    app refuses (500) if the RNG ever fails rather than mint an empty
+    token. Duplicate never copies the token.
+8c. **History is autosave + undo.** Each save snapshots the previous state
+    into `script_versions` (pruned to `maxVersionsPerScript`); restore
+    writes the snapshot back and snapshots the current state first, so
+    restores are themselves undoable. `ListVersions`/`GetVersion` return
+    `errNotFound` for non-owners, which handlers map to 404.
+8d. **Manual theme override on top of `prefers-color-scheme`.** All
+    templates use CSS custom properties; a pre-paint script applies
+    `localStorage['sw:theme']` (auto/dark/light) and `:root:not(.light)`
+    keeps OS dark as the default.
 9. **Ads behind an env flag.** `ADSENSE_CLIENT` set → real AdSense auto-ad
    tags in every slot; unset → the "your ad here" placeholder. The user
    supplies real ad unit ids.
@@ -191,8 +222,8 @@ oauth_state(state TEXT PK, created_at TEXT); -- 15-min TTL, purged on save
 - Real AdSense account + ad unit ids not supplied yet (flag is ready).
 - Multi-instance Postgres — only if traffic demands; SQLite shared-file is
   the current model.
-- Dark mode follows the OS setting only (no manual toggle); PDF export maps
-  non-Latin-1 characters to `?`.
+- PDF export maps non-Latin-1 characters to `?` (Courier base-14 can't
+  encode them; the .txt export is the canonical copy).
 - This project is now its own git repository (the surrounding Desktop
   folder ignores it); the remote has not been added/pushed — that needs the
   user's GitHub account.

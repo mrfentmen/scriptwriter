@@ -10,6 +10,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// errNotFound marks "script or version does not exist / is not owned by this
+// user" so handlers can map it to 404 instead of a blanket 500.
+var errNotFound = fmt.Errorf("not found")
+
 // Store wraps the SQLite database and all persistence for users and scripts.
 // It is the single source of truth for user data; the session cookie only
 // carries identity (user id), never script content.
@@ -19,14 +23,41 @@ type Store struct {
 
 // Script is a row from the scripts table.
 type Script struct {
+	ID         int64
+	UserID     int64
+	Title      string
+	Logline    string
+	Byline     string
+	Contact    string
+	WordGoal   int64
+	ShareToken string
+	Content    string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// ScriptUpdate is the set of editable fields on a script.
+type ScriptUpdate struct {
+	Title    string
+	Logline  string
+	Byline   string
+	Contact  string
+	WordGoal int64
+	Content  string
+}
+
+// Version is one autosave snapshot of a script.
+type Version struct {
 	ID        int64
-	UserID    int64
+	ScriptID  int64
 	Title     string
-	Logline   string
 	Content   string
 	CreatedAt time.Time
-	UpdatedAt time.Time
 }
+
+// maxVersionsPerScript caps the version history so the table cannot grow
+// without bound; the newest snapshots are kept.
+const maxVersionsPerScript = 50
 
 // openStore opens (creating if needed) the SQLite database at path and runs
 // migrations. Tests pass a temp file; production passes SCRIPTWRITER_DB.
@@ -61,23 +92,43 @@ func openStore(path string) (*Store, error) {
 			user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			title       TEXT    NOT NULL DEFAULT 'Untitled Script',
 			logline     TEXT    NOT NULL DEFAULT '',
+			byline      TEXT    NOT NULL DEFAULT '',
+			contact     TEXT    NOT NULL DEFAULT '',
+			word_goal   INTEGER NOT NULL DEFAULT 0,
+			share_token TEXT,
 			content     TEXT    NOT NULL DEFAULT '',
 			created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
 			updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 		);
 		CREATE INDEX IF NOT EXISTS idx_scripts_user ON scripts(user_id, updated_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_scripts_share ON scripts(share_token) WHERE share_token IS NOT NULL AND share_token != '';
 		CREATE TABLE IF NOT EXISTS oauth_state (
 			state      TEXT PRIMARY KEY,
 			created_at TEXT NOT NULL DEFAULT (datetime('now'))
 		);
+		CREATE TABLE IF NOT EXISTS script_versions (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			script_id  INTEGER NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
+			title      TEXT    NOT NULL DEFAULT '',
+			content    TEXT    NOT NULL DEFAULT '',
+			created_at TEXT    NOT NULL DEFAULT (datetime('now'))
+		);
+		CREATE INDEX IF NOT EXISTS idx_versions_script ON script_versions(script_id, created_at DESC);
 	`); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 
-	// Forward migration: databases created before the logline field existed
-	// won't have the column. CREATE TABLE IF NOT EXISTS does not add columns,
-	// so add it when missing.
-	hasLogline := false
+	// Forward migration: databases created before later columns existed won't
+	// have them, and CREATE TABLE IF NOT EXISTS does not add columns. Check
+	// PRAGMA table_info and ALTER TABLE for anything missing.
+	columns := map[string]string{
+		"logline":     `logline TEXT NOT NULL DEFAULT ''`,
+		"byline":      `byline TEXT NOT NULL DEFAULT ''`,
+		"contact":     `contact TEXT NOT NULL DEFAULT ''`,
+		"word_goal":   `word_goal INTEGER NOT NULL DEFAULT 0`,
+		"share_token": `share_token TEXT`,
+	}
+	have := map[string]bool{}
 	rows, err := db.Query(`PRAGMA table_info(scripts)`)
 	if err != nil {
 		return nil, fmt.Errorf("inspect schema: %w", err)
@@ -91,17 +142,18 @@ func openStore(path string) (*Store, error) {
 			rows.Close()
 			return nil, fmt.Errorf("scan schema: %w", err)
 		}
-		if name == "logline" {
-			hasLogline = true
-		}
+		have[name] = true
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("schema rows: %w", err)
 	}
-	if !hasLogline {
-		if _, err := db.Exec(`ALTER TABLE scripts ADD COLUMN logline TEXT NOT NULL DEFAULT ''`); err != nil {
-			return nil, fmt.Errorf("migrate logline column: %w", err)
+	for name, ddl := range columns {
+		if have[name] {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE scripts ADD COLUMN ` + ddl); err != nil {
+			return nil, fmt.Errorf("migrate column %s: %w", name, err)
 		}
 	}
 	return &Store{db: db}, nil
@@ -151,10 +203,27 @@ func (s *Store) CreateScript(userID int64, title string) (int64, error) {
 	return id, nil
 }
 
-// ListScripts returns the user's scripts, newest first.
+const scriptCols = `id, user_id, title, logline, byline, contact, word_goal, share_token, content, created_at, updated_at`
+
+// scanScript fills a Script from the scriptCols projection (11 columns,
+// created_at/updated_at as strings).
+func scanScript(sc *Script, created, updated string, err error) (*Script, error) {
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	sc.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", created)
+	sc.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updated)
+	return sc, nil
+}
+
+// ListScripts returns the user's scripts, newest first. Content is included
+// so export-all can zip formatted copies in one pass.
 func (s *Store) ListScripts(userID int64) ([]Script, error) {
 	rows, err := s.db.Query(
-		`SELECT id, user_id, title, logline, content, created_at, updated_at
+		`SELECT `+scriptCols+`
 		 FROM scripts WHERE user_id = ? ORDER BY updated_at DESC`,
 		userID,
 	)
@@ -167,9 +236,11 @@ func (s *Store) ListScripts(userID int64) ([]Script, error) {
 	for rows.Next() {
 		var sc Script
 		var created, updated string
-		if err := rows.Scan(&sc.ID, &sc.UserID, &sc.Title, &sc.Logline, &sc.Content, &created, &updated); err != nil {
+		var shareToken sql.NullString
+		if err := rows.Scan(&sc.ID, &sc.UserID, &sc.Title, &sc.Logline, &sc.Byline, &sc.Contact, &sc.WordGoal, &shareToken, &sc.Content, &created, &updated); err != nil {
 			return nil, fmt.Errorf("scan script: %w", err)
 		}
+		sc.ShareToken = shareToken.String
 		sc.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", created)
 		sc.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updated)
 		scripts = append(scripts, sc)
@@ -181,33 +252,53 @@ func (s *Store) ListScripts(userID int64) ([]Script, error) {
 func (s *Store) GetScript(userID, scriptID int64) (*Script, error) {
 	var sc Script
 	var created, updated string
+	var shareToken sql.NullString
 	err := s.db.QueryRow(
-		`SELECT id, user_id, title, logline, content, created_at, updated_at
-		 FROM scripts WHERE id = ? AND user_id = ?`,
+		`SELECT `+scriptCols+` FROM scripts WHERE id = ? AND user_id = ?`,
 		scriptID, userID,
-	).Scan(&sc.ID, &sc.UserID, &sc.Title, &sc.Logline, &sc.Content, &created, &updated)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get script: %w", err)
-	}
-	sc.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", created)
-	sc.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updated)
-	return &sc, nil
+	).Scan(&sc.ID, &sc.UserID, &sc.Title, &sc.Logline, &sc.Byline, &sc.Contact, &sc.WordGoal, &shareToken, &sc.Content, &created, &updated)
+	sc.ShareToken = shareToken.String
+	return scanScript(&sc, created, updated, err)
 }
 
-// SaveScript updates title, logline, and content for a script owned by the
-// user. It returns the number of rows affected (0 means the script doesn't
-// belong to the user or doesn't exist).
-func (s *Store) SaveScript(userID, scriptID int64, title, logline, content string) (int64, error) {
-	if title == "" {
-		title = "Untitled Script"
+// GetScriptByShareToken returns the script behind a public share link, with
+// no ownership check — that is the point of sharing.
+func (s *Store) GetScriptByShareToken(token string) (*Script, error) {
+	var sc Script
+	var created, updated string
+	var shareToken sql.NullString
+	err := s.db.QueryRow(
+		`SELECT `+scriptCols+` FROM scripts WHERE share_token = ? AND share_token != ''`,
+		token,
+	).Scan(&sc.ID, &sc.UserID, &sc.Title, &sc.Logline, &sc.Byline, &sc.Contact, &sc.WordGoal, &shareToken, &sc.Content, &created, &updated)
+	sc.ShareToken = shareToken.String
+	return scanScript(&sc, created, updated, err)
+}
+
+// SetShareToken sets or clears (empty string) the share token for a script
+// owned by the user. Rows affected 0 means not found/not owned.
+func (s *Store) SetShareToken(userID, scriptID int64, token string) (int64, error) {
+	res, err := s.db.Exec(
+		`UPDATE scripts SET share_token = ? WHERE id = ? AND user_id = ?`,
+		token, scriptID, userID,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("set share token: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+// SaveScript updates all editable fields for a script owned by the user. It
+// returns the number of rows affected (0 means not found/not owned).
+func (s *Store) SaveScript(userID, scriptID int64, up ScriptUpdate) (int64, error) {
+	if up.Title == "" {
+		up.Title = "Untitled Script"
 	}
 	res, err := s.db.Exec(
-		`UPDATE scripts SET title = ?, logline = ?, content = ?, updated_at = datetime('now')
+		`UPDATE scripts
+		 SET title = ?, logline = ?, byline = ?, contact = ?, word_goal = ?, content = ?, updated_at = datetime('now')
 		 WHERE id = ? AND user_id = ?`,
-		title, logline, content, scriptID, userID,
+		up.Title, up.Logline, up.Byline, up.Contact, up.WordGoal, up.Content, scriptID, userID,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("save script: %w", err)
@@ -217,6 +308,95 @@ func (s *Store) SaveScript(userID, scriptID int64, title, logline, content strin
 		return 0, fmt.Errorf("save rows: %w", err)
 	}
 	return n, nil
+}
+
+// AddVersion snapshots a script's previous state so the writer can restore
+// it later. Ownership is verified via the script id.
+func (s *Store) AddVersion(userID, scriptID int64, title, content string) (int64, error) {
+	if _, err := s.GetScript(userID, scriptID); err != nil {
+		return 0, err
+	}
+	res, err := s.db.Exec(
+		`INSERT INTO script_versions (script_id, title, content) VALUES (?, ?, ?)`,
+		scriptID, title, content,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("add version: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("version id: %w", err)
+	}
+	// Keep only the newest snapshots.
+	if _, err := s.db.Exec(
+		`DELETE FROM script_versions WHERE id IN (
+			SELECT id FROM script_versions WHERE script_id = ?
+			ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?
+		)`,
+		scriptID, maxVersionsPerScript,
+	); err != nil {
+		return 0, fmt.Errorf("prune versions: %w", err)
+	}
+	return id, nil
+}
+
+// ListVersions returns version snapshots for a script the user owns, newest
+// first.
+func (s *Store) ListVersions(userID, scriptID int64) ([]Version, error) {
+	sc, err := s.GetScript(userID, scriptID)
+	if err != nil {
+		return nil, err
+	}
+	if sc == nil {
+		return nil, errNotFound
+	}
+	rows, err := s.db.Query(
+		`SELECT id, script_id, title, content, created_at
+		 FROM script_versions WHERE script_id = ? ORDER BY created_at DESC, id DESC`,
+		scriptID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list versions: %w", err)
+	}
+	defer rows.Close()
+
+	versions := []Version{}
+	for rows.Next() {
+		var v Version
+		var created string
+		if err := rows.Scan(&v.ID, &v.ScriptID, &v.Title, &v.Content, &created); err != nil {
+			return nil, fmt.Errorf("scan version: %w", err)
+		}
+		v.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", created)
+		versions = append(versions, v)
+	}
+	return versions, rows.Err()
+}
+
+// GetVersion returns one snapshot if the user owns the script.
+func (s *Store) GetVersion(userID, scriptID, versionID int64) (*Version, error) {
+	sc, err := s.GetScript(userID, scriptID)
+	if err != nil {
+		return nil, err
+	}
+	if sc == nil {
+		return nil, errNotFound
+	}
+	var v Version
+	var created string
+	err = s.db.QueryRow(
+		`SELECT id, script_id, title, content, created_at
+		 FROM script_versions WHERE id = ? AND script_id = ?`,
+		versionID, scriptID,
+	).Scan(&v.ID, &v.ScriptID, &v.Title, &v.Content, &created)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get version: %w", err)
+	}
+	v.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", created)
+	return &v, nil
 }
 
 // DuplicateScript copies a script (title becomes "X (Copy)") and returns the
@@ -231,8 +411,9 @@ func (s *Store) DuplicateScript(userID, scriptID int64) (int64, error) {
 	}
 	title := src.Title + " (Copy)"
 	res, err := s.db.Exec(
-		`INSERT INTO scripts (user_id, title, logline, content) VALUES (?, ?, ?, ?)`,
-		userID, title, src.Logline, src.Content,
+		`INSERT INTO scripts (user_id, title, logline, byline, contact, word_goal, content)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		userID, title, src.Logline, src.Byline, src.Contact, src.WordGoal, src.Content,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("duplicate script: %w", err)

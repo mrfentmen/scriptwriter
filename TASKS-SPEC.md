@@ -433,6 +433,51 @@ workspace footers.
 
 ---
 
+## Task 15 — Sharing, version history, FDX, title page, goals, shortcuts [DONE]
+
+**Purpose.** Turn the editor from a single-user scratchpad into a writer's
+workbench: share drafts read-only, never lose a save, and export to the
+industry-standard Final Draft format.
+
+**Scope.**
+- **Sharing.** `POST /scripts/{id}/share` mints a random 128-bit token
+  (`generateOAuthState`, cryptographically random; refuses on RNG failure)
+  stored in `scripts.share_token`; the public, unauthenticated
+  `/share/{token}` page renders a formatted read-only view plus a `.txt`
+  download. `POST /scripts/{id}/share/revoke` clears the token and kills
+  the link (verified 404). CSRF-protected; `Duplicate` deliberately does
+  NOT copy the token.
+- **Version history.** Every save snapshots the previous state into
+  `script_versions` (capped via `maxVersionsPerScript`, pruned oldest
+  first); `GET /scripts/{id}/history` lists them (owner-gated, `errNotFound`
+  → 404 for non-owners); `POST /scripts/{id}/restore/{version}` rolls back
+  the text — and now snapshots the current state first so the restore
+  itself is undoable.
+- **FDX export.** `fdx.go` renders Final Draft XML (paragraph Types 1–6,
+  same line classification as format.go), XML-escaped throughout, served at
+  `/scripts/{id}/export/fdx`.
+- **PDF title page.** `formatScriptPDF` emits a centered title page
+  (title/byline/contact/logline) when any metadata exists; script starts on
+  a fresh page.
+- **Word goal.** `scripts.word_goal` column; the workspace footer shows a
+  progress bar against a target, live word count included.
+- **Keyboard shortcuts.** Tab indents, Cmd/Ctrl+B inserts `**bold**`,
+  Cmd/Ctrl+I inserts `*italic*` — Fountain markers that survive plain-text
+  export (Vow #2).
+- **Manual dark-mode toggle.** All four templates refactored to CSS custom
+  properties (`--bg`, `--card`, …); a head script applies
+  `localStorage['sw:theme']` (auto/dark/light) before first paint; toggle
+  buttons on the workspace (🌓) and list (Theme) cycle auto → dark → light.
+  `prefers-color-scheme` remains the default via `:root:not(.light)`.
+
+**Acceptance criteria.** `TestShareHistoryFDXAndWordGoal` covers: word
+goal/byline/contact persist; share create → public page/download → revoke →
+404; history lists versions and restore rolls back; history 404s for
+non-owners; FDX is valid `FinalDraft` XML with content; PDF starts with
+`%PDF-` and carries title + byline. All assertions green in CI.
+
+---
+
 ## Definition of done for the whole effort
 
 Every [PENDING] task above is checked off, `go test ./...` is green in CI,
