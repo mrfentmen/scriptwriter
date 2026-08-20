@@ -197,6 +197,19 @@ and export to .txt to continue in a text file."
     the access log's request_id was always `<nil>` (now read from the
     stamped header).
 
+9k. **Beginner on-ramp — DONE.** People who have never written a script
+    now have four crutches: (1) six one-click **templates** (feature /
+    TV / short / stage / YouTube / blank) offered in a picker modal when
+    creating a script; (2) a **formatting toolbar** that inserts scene
+    headings, action, character cues, dialogue, parentheticals, and
+    transitions at the cursor — no Fountain syntax needed; (3) a
+    **"How to write" cheat sheet** dialog explaining each element with a
+    live example and an insert button; and (4) a **beat-sheet starter**
+    that turns six answers (hero, goal, obstacle, setting, stakes,
+    ending) into a scene-by-scene first-draft skeleton. Everything
+    degrades gracefully: templates fall back to blank on an unknown
+    key, and starter placeholders work even when a field is left empty.
+
 ## Phase 3 — Monetization and scale
 
 10. **Ads — DONE (custom banners).** Every slot renders the site's own

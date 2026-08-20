@@ -169,6 +169,9 @@ var workspaceHTML = `<!doctype html>
 		.header h1 {margin: 0; font-size: 1.5rem;}
 		.user-info {color: var(--muted); font-size: 0.9rem;}
 		.toolbar {margin-bottom: 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;}
+		.format-bar {margin-top: -0.5rem; padding-top: 0.35rem; border-top: none; border-radius: 0 0 4px 4px; gap: 0.3rem;}
+		.format-label {font-size: 0.8rem; color: var(--muted);}
+		.format-bar .btn {padding: 0.25rem 0.55rem; font-size: 0.78rem;}
 		.toolbar .btn {display: inline-block; padding: 0.4rem 0.8rem; font-size: 0.85rem; cursor: pointer; border: none; border-radius: 4px; background: var(--btn-bg); color: var(--text); font-family: inherit; text-decoration: none;}
 		.toolbar .btn:hover {background: var(--btn-hover);}
 		.toolbar .btn-download {background: var(--ok-bg); color: var(--ok-text);}
@@ -286,7 +289,18 @@ var workspaceHTML = `<!doctype html>
 		<button type="button" class="btn" id="find-btn">Find</button>
 		<button type="button" class="btn" id="print-btn">Print</button>
 		<button type="button" class="btn" id="focus-btn" title="Focus mode: hide everything but the script">Focus</button>
+		<button type="button" class="btn" id="howto-btn" title="How to write a script — element cheat sheet">How to write</button>
+		<button type="button" class="btn" id="starter-btn" title="Answer 6 questions and get a first-draft skeleton">Starter</button>
 		<button type="button" class="btn" id="help-btn" title="Keyboard shortcuts">?</button>
+	</div>
+	<div class="toolbar format-bar" id="format-bar">
+		<span class="format-label">Insert:</span>
+		<button type="button" class="btn btn-insert" data-element="scene" title="Scene heading like INT. HOUSE - DAY">Scene heading</button>
+		<button type="button" class="btn btn-insert" data-element="action" title="Plain action/description paragraph">Action</button>
+		<button type="button" class="btn btn-insert" data-element="character" title="All-caps character name">Character</button>
+		<button type="button" class="btn btn-insert" data-element="dialogue" title="Dialogue under a character name">Dialogue</button>
+		<button type="button" class="btn btn-insert" data-element="paren" title="Parenthetical like (beat)">( )</button>
+		<button type="button" class="btn btn-insert" data-element="transition" title="Transition like FADE OUT.">Transition</button>
 	</div>
 	<div class="find-bar" id="find-bar" hidden>
 		<input type="search" id="find-input" placeholder="Find…">
@@ -1006,6 +1020,175 @@ var workspaceHTML = `<!doctype html>
 				panel.querySelector('#help-close').addEventListener('click', function () { panel.remove(); });
 			});
 
+			// --- insert element buttons (formatting toolbar) ---
+			// Each button drops a Fountain element at the cursor and selects the
+			// part to replace (e.g. LOCATION in a scene heading), so a beginner
+			// just types over the placeholder. If text is selected first, it is
+			// reused as the placeholder.
+			function insertElement(kind) {
+				var defs = {
+					scene:      ['INT. LOCATION - DAY', 'LOCATION'],
+					action:     ['Describe the action here.', 'Describe the action here.'],
+					character:  ['CHARACTER NAME', 'CHARACTER NAME'],
+					dialogue:   ['Dialogue line here.', 'Dialogue line here.'],
+					paren:      ['(beat)', 'beat'],
+					transition: ['FADE OUT.', 'FADE OUT.']
+				};
+				var d = defs[kind];
+				if (!d) return;
+				var start = editor.selectionStart, end = editor.selectionEnd;
+				var selected = editor.value.slice(start, end).trim();
+				var text = d[0], ph = d[1];
+				if (selected && ph !== 'LOCATION') {
+					if (kind === 'character') selected = selected.toUpperCase();
+					text = text.replace(ph, selected);
+				}
+				var before = editor.value.slice(0, start);
+				var after = editor.value.slice(end);
+				var lead = (before !== '' && before.slice(-1) !== '\n') ? '\n\n' : '';
+				var tail = (after.slice(0, 1) !== '\n') ? '\n\n' : '';
+				var insert = lead + text + tail;
+				var insStart = start + lead.length;
+				var insEnd = insStart + text.length;
+				editor.value = before + insert + after;
+				editor.focus();
+				var phIdx = text.indexOf(ph);
+				if (phIdx >= 0) {
+					editor.setSelectionRange(insStart + phIdx, insStart + phIdx + ph.length);
+				} else {
+					editor.setSelectionRange(insEnd, insEnd);
+				}
+				scheduleSave();
+			}
+			document.querySelectorAll('.btn-insert').forEach(function (b) {
+				b.addEventListener('click', function () { insertElement(b.getAttribute('data-element')); });
+			});
+
+			// --- "How to write" cheat-sheet panel ---
+			document.getElementById('howto-btn').addEventListener('click', function () {
+				var rows = [
+					['Scene heading', 'INT. COFFEE SHOP - DAY', 'Where and when a scene happens. Every scene starts with one.', 'scene'],
+					['Action', 'A quiet corner table. Morning light.', 'Plain sentences that describe what we see on screen.', 'action'],
+					['Character', 'JULIA (20s)', 'An all-caps name tells the reader who is about to speak. Optional age in parentheses.', 'character'],
+					['Dialogue', 'Lattes have gotten expensive.', 'The words the character says — always the line right after their name.', 'dialogue'],
+					['Parenthetical', '(beat)', 'A tiny acting note, in parentheses, between the name and the dialogue.', 'paren'],
+					['Transition', 'FADE OUT.', 'How one scene moves to the next. Use sparingly; most scenes just cut.', 'transition']
+				];
+				var panel = document.createElement('div');
+				panel.className = 'offline-panel';
+				panel.setAttribute('role', 'dialog');
+				panel.setAttribute('aria-label', 'How to write a script');
+				var html = '<div class="box" style="max-width:640px"><h2 style="margin-top:0">How to write a script</h2>' +
+					'<p style="color:var(--muted);font-size:0.9rem">A script is built from a few repeated elements. Click <b>Insert</b> to drop one into your page — the part in <b>bold</b> is yours to type over.</p>' +
+					'<table style="font-size:0.85rem"><tr><th>Element</th><th>Example</th><th></th></tr>';
+				rows.forEach(function (r) {
+					html += '<tr><td><b>' + r[0] + '</b></td><td><code style="font-family:monospace">' + r[1] + '</code><br><span style="color:var(--muted);font-size:0.8rem">' + r[2] + '</span></td>' +
+						'<td><button type="button" class="btn" data-insert="' + r[3] + '">Insert</button></td></tr>';
+				});
+				html += '</table><p><button type="button" class="btn" id="howto-close">Close</button></p></div>';
+				panel.innerHTML = html;
+				document.body.appendChild(panel);
+				panel.querySelectorAll('[data-insert]').forEach(function (b) {
+					b.addEventListener('click', function () {
+						insertElement(b.getAttribute('data-insert'));
+						panel.remove();
+						document.getElementById('howto-btn').focus();
+					});
+				});
+				var closeBtn = panel.querySelector('#howto-close');
+				closeBtn.addEventListener('click', function () { panel.remove(); document.getElementById('howto-btn').focus(); });
+				panel.addEventListener('keydown', function (e) {
+					if (e.key === 'Escape') { panel.remove(); document.getElementById('howto-btn').focus(); }
+				});
+				closeBtn.focus();
+			});
+
+			// --- beat-sheet starter: 6 questions -> first-draft skeleton ---
+			document.getElementById('starter-btn').addEventListener('click', function () {
+				var qs = [
+					['hero', 'Who is your main character?', 'e.g. Maya, a cashier who wants to be a photographer'],
+					['goal', 'What do they want more than anything?', 'e.g. a solo show at the city gallery'],
+					['obstacle', 'What stands in their way?', 'e.g. she has no money and her boss schedules her every weekend'],
+					['setting', 'Where does the story happen?', 'e.g. a small town coffee shop'],
+					['stakes', 'What happens if they fail?', 'e.g. she gives up photography forever'],
+					['ending', 'How does it end?', 'e.g. she gets the show and quits her job']
+				];
+				var panel = document.createElement('div');
+				panel.className = 'offline-panel';
+				panel.setAttribute('role', 'dialog');
+				panel.setAttribute('aria-label', 'Starter questionnaire');
+				var html = '<div class="box" style="max-width:560px"><h2 style="margin-top:0">Starter — build your first draft</h2>' +
+					'<p style="color:var(--muted);font-size:0.9rem">Answer six quick questions. You will get a scene-by-scene skeleton to write into.</p>';
+				qs.forEach(function (q) {
+					html += '<div style="margin:0.6rem 0"><label for="bs-' + q[0] + '" style="display:block;font-size:0.85rem;color:var(--muted);margin-bottom:0.2rem">' + q[1] + '</label>' +
+						'<input type="text" id="bs-' + q[0] + '" class="search-input" style="width:100%;box-sizing:border-box" placeholder="' + q[2] + '"></div>';
+				});
+				html += '<p><button type="button" class="btn btn-primary" id="bs-generate">Build my skeleton</button> ' +
+					'<button type="button" class="btn" id="bs-close">Cancel</button></p></div>';
+				panel.innerHTML = html;
+				document.body.appendChild(panel);
+				panel.querySelector('#bs-generate').addEventListener('click', function () {
+					function v(id) {
+						var el = document.getElementById('bs-' + id);
+						return el ? el.value.trim() : '';
+					}
+					var hero = v('hero') || 'MAYA';
+					var goal = v('goal') || 'her dream';
+					var obstacle = v('obstacle') || 'an obstacle';
+					var setting = v('setting') || 'a coffee shop';
+					var stakes = v('stakes') || 'losing everything';
+					var ending = v('ending') || 'she gets what she wanted';
+					var cue = hero.toUpperCase();
+					if (cue.length > 20) { cue = cue.split(/\s+/)[0].toUpperCase(); }
+					var skeleton = [
+						'FADE IN:',
+						'',
+						'INT. ' + setting.toUpperCase() + ' - DAY',
+						'',
+						'[We meet ' + hero + ' in ' + setting + '. Show what their ordinary day looks like.]',
+						'',
+						cue,
+						'[First line — what ' + hero + ' says that shows who they are.]',
+						'',
+						'[The moment ' + hero + ' realizes they want ' + goal + '. Something visible happens.]',
+						'',
+						'EXT. ' + setting.toUpperCase() + ' - LATER',
+						'',
+						'[The first attempt. ' + obstacle + ' gets in the way.]',
+						'',
+						'[Midpoint: a surprise that makes ' + goal + ' harder — or more urgent.]',
+						'',
+						'[The low point. It looks like ' + hero + ' will fail, and ' + stakes + '.]',
+						'',
+						'[The final attempt. ' + hero + ' does the hard thing.]',
+						'',
+						'[The ending: ' + ending + '.]',
+						'',
+						'FADE OUT.'
+					].join('\n');
+					var atEnd = editor.selectionStart === editor.selectionEnd && editor.selectionStart === editor.value.length;
+					var lead = (editor.value.trim() === '') ? '' : '\n\n';
+					if (editor.value.trim() !== '' && !atEnd) {
+						var start = editor.selectionStart;
+						editor.value = editor.value.slice(0, start) + '\n\n' + skeleton + editor.value.slice(start);
+					} else if (editor.value.trim() === '') {
+						editor.value = skeleton;
+					} else {
+						editor.value = editor.value.replace(/\s*$/, '') + lead + skeleton;
+					}
+					editor.focus();
+					scheduleSave();
+					panel.remove();
+					document.getElementById('starter-btn').focus();
+				});
+				var closeBtn = panel.querySelector('#bs-close');
+				closeBtn.addEventListener('click', function () { panel.remove(); document.getElementById('starter-btn').focus(); });
+				panel.addEventListener('keydown', function (e) {
+					if (e.key === 'Escape') { panel.remove(); document.getElementById('starter-btn').focus(); }
+				});
+				panel.querySelector('#bs-hero').focus();
+			});
+
 			// --- keyboard shortcuts ---
 			// Tab: indent. Cmd/Ctrl+B: bold (**…**). Cmd/Ctrl+I: italic (*…*),
 			// using Fountain-style markers that survive plain-text export.
@@ -1293,7 +1476,7 @@ var scriptsListHTML = `<!doctype html>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
 	{{.CornerAds}}
 	<div class="list-actions" id="main">
-		<a href="/scripts/new" class="btn btn-primary" id="new-script-link">+ New Script</a>
+		<button type="button" class="btn btn-primary" id="new-script-link">+ New Script</button>
 		{{if .Scripts}}<a href="/scripts/export-all" class="btn">Export all (.zip)</a>{{end}}
 		<a href="/scripts/export-account" class="btn">Export my data (.json)</a>
 		<a href="/scripts/trash" class="btn">Trash</a>
@@ -1344,12 +1527,33 @@ var scriptsListHTML = `<!doctype html>
 		// Cache the list locally so the workspace can show it offline.
 		window.SW_SCRIPTS = {{.ScriptsJSON}};
 		try { localStorage.setItem('sw:scripts-list', JSON.stringify(window.SW_SCRIPTS)); } catch (e) {}
-		// New script requires the server; don't silently fail offline.
+		// New script requires the server; don't silently fail offline. The picker
+		// offers starter templates so beginners don't face a blank page.
 		document.getElementById('new-script-link').addEventListener('click', function (e) {
 			if (!navigator.onLine) {
-				e.preventDefault();
 				window.alert('You need to be online to create a new script.');
+				return;
 			}
+			var overlay = document.createElement('div');
+			overlay.className = 'offline-panel';
+			overlay.setAttribute('role', 'dialog');
+			overlay.setAttribute('aria-label', 'New script templates');
+			overlay.innerHTML = '<div class="box"><h2 style="margin-top:0">Start a new script</h2>' +
+				'<p style="color:var(--muted);font-size:0.9rem">Pick a starting point — you can edit every word after.</p>' +
+				'<p><a href="/scripts/new?template=blank" class="btn btn-primary">Blank script</a></p>' +
+				'<p><a href="/scripts/new?template=feature" class="btn">Feature film (3 acts)</a></p>' +
+				'<p><a href="/scripts/new?template=tv" class="btn">TV pilot</a></p>' +
+				'<p><a href="/scripts/new?template=short" class="btn">Short film</a></p>' +
+				'<p><a href="/scripts/new?template=stage" class="btn">Stage play</a></p>' +
+				'<p><a href="/scripts/new?template=youtube" class="btn">YouTube script</a></p>' +
+				'<p><button type="button" class="btn" id="tpl-close">Cancel</button></p></div>';
+			document.body.appendChild(overlay);
+			var closeBtn = overlay.querySelector('#tpl-close');
+			closeBtn.addEventListener('click', function () { overlay.remove(); e.target.focus(); });
+			overlay.addEventListener('keydown', function (ev) {
+				if (ev.key === 'Escape') { overlay.remove(); e.target.focus(); }
+			});
+			closeBtn.focus();
 		});
 		document.querySelectorAll('form[data-confirm]').forEach(function (form) {
 			form.addEventListener('submit', function (e) {
@@ -2117,15 +2321,154 @@ func handleScriptsList(w http.ResponseWriter, r *http.Request) {
 	listTmpl.Execute(w, data)
 }
 
+// scriptTemplates holds the starter content offered when creating a new
+// script. Keys are the ?template= values; each has a friendly title and
+// pre-filled Fountain-syntax content a beginner can edit.
+var scriptTemplates = map[string]struct {
+	Title   string
+	Content string
+}{
+	"blank": {"Untitled Script", ""},
+	"feature": {"Feature Film", `FADE IN:
+
+INT. LOCATION - DAY
+
+[Describe the world. Who is here? What are they doing?]
+
+PROTAGONIST
+[First line of dialogue goes here.]
+
+[Something happens that changes everything. This is the inciting incident.]
+
+INT. LOCATION - NIGHT
+
+[The protagonist tries to solve the problem. It does not go well.]
+
+[Midpoint: a big reveal or reversal that raises the stakes.]
+
+EXT. LOCATION - DAY
+
+[The darkest moment. It looks like the protagonist will fail.]
+
+[Climax: the protagonist faces the central conflict one last time.]
+
+[Resolution: how has the world changed?]
+
+FADE OUT.`},
+	"tv": {"TV Pilot", `FADE IN:
+
+COLD OPEN
+
+INT. LOCATION - DAY
+
+[One scene that hooks the viewer before the title.]
+
+TITLE CARD
+
+ACT ONE
+
+INT. LOCATION - NIGHT
+
+[Meet the protagonist in their ordinary world.]
+
+[The problem of the episode arrives. What do they want this week?]
+
+ACT TWO
+
+[Complications. The plan makes things worse.]
+
+[Midpoint twist that changes the goal.]
+
+ACT THREE
+
+[The confrontation. The protagonist acts on what they learned.]
+
+[Tag: a hint of the longer season arc.]
+
+FADE OUT.`},
+	"short": {"Short Film", `FADE IN:
+
+INT. LOCATION - DAY
+
+[A moment. One image or action that tells us who this person is.]
+
+CHARACTER
+[One line of dialogue.]
+
+[Something small goes wrong.]
+
+[The character makes a choice. It costs them something.]
+
+[The payoff — the story's single idea lands.]
+
+FADE OUT.`},
+	"stage": {"Stage Play", `ACT I
+
+SCENE 1
+
+[A simple room. The sound of rain.]
+
+PROTAGONIST
+[First line.]
+
+SECOND CHARACTER
+[Reply.]
+
+(They look at each other. Neither speaks.)
+
+[The conflict of the play is introduced.]
+
+ACT II
+
+SCENE 1
+
+[Complications multiply.]
+
+ACT III
+
+SCENE 1
+
+[The confrontation and its aftermath.]
+
+CURTAIN.`},
+	"youtube": {"YouTube Script", `[HOOK - first 15 seconds]
+[One sentence that makes someone stop scrolling.]
+
+[INTRO]
+[Who you are and what this video is about, in 30 seconds.]
+
+[MAIN POINT 1]
+[Say it. Show it. Example.]
+
+[MAIN POINT 2]
+[Say it. Show it. Example.]
+
+[MAIN POINT 3]
+[Say it. Show it. Example.]
+
+[OUTRO]
+[Recap the takeaway. Tell them what to watch next.]`},
+}
+
 func handleNewScript(w http.ResponseWriter, r *http.Request) {
 	s := requireUser(w, r)
 	if s == nil {
 		return
 	}
-	id, err := store.CreateScript(s.UserID, "Untitled Script")
+	tpl, ok := scriptTemplates[r.URL.Query().Get("template")]
+	if !ok {
+		tpl = scriptTemplates["blank"]
+	}
+	id, err := store.CreateScript(s.UserID, tpl.Title)
 	if err != nil {
 		renderError(w, http.StatusInternalServerError, "Failed to create script: "+err.Error())
 		return
+	}
+	if tpl.Content != "" {
+		if _, err := store.SaveScript(s.UserID, id, ScriptUpdate{Title: tpl.Title, Content: tpl.Content}); err != nil {
+			renderError(w, http.StatusInternalServerError, "Failed to seed template: "+err.Error())
+			return
+		}
 	}
 	http.Redirect(w, r, "/scripts/"+strconv.FormatInt(id, 10), http.StatusFound)
 }

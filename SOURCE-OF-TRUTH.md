@@ -99,7 +99,7 @@ go vet ./...
 | GET | `/terms` | `handleLegal("terms")` | public |
 | GET | `/scripts` | `handleScriptsList` | required |
 | GET | `/scripts/search` | `handleSearch` | required (title/logline/content search) |
-| GET | `/scripts/new` | `handleNewScript` | required |
+| GET | `/scripts/new` | `handleNewScript` | required (`?template=` seeds starter content; unknown key → blank) |
 | GET | `/scripts/{id}` | `handleWorkspace` | required + owner |
 | POST | `/scripts/{id}/save` | `rateLimited(handleSaveScript)` | required + owner + CSRF + rate-limited |
 | POST | `/scripts/{id}/delete` | `handleDeleteScript` | required + owner + CSRF |
@@ -340,6 +340,20 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
 10. **Rate limiting is per-instance by design.** A fixed-window in-memory
     limiter (120 saves/min/user) on the save endpoint. Sufficient for one
     instance; a shared limiter would be needed only with multiple replicas.
+11. **Templates seed, never trap.** `?template=` on `/scripts/new` creates
+    a script with starter content the writer owns immediately (it is plain
+    editable text in their script). An unknown template key falls back to
+    blank, so the picker can evolve without breaking deep links. The
+    six templates (feature / tv / short / stage / youtube / blank) live in
+    `scriptTemplates` — one map, single source of truth.
+12. **Insert-at-cursor, select-the-placeholder.** The formatting toolbar
+    and cheat sheet insert Fountain elements at the caret and select the
+    part to replace (e.g. `LOCATION`), so a beginner types over the
+    placeholder instead of editing markup. Selected text is reused, with
+    character cues uppercased; elements are always separated by blank
+    lines so the formatter parses them correctly. The beat-sheet starter
+    generates the same bracket-placeholder style, so the skeleton reads
+    as guidance until real words replace it.
 
 ## Known gaps (tracked, not hidden)
 

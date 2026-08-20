@@ -931,6 +931,98 @@ func TestWorkspaceNewUIHooks(t *testing.T) {
 	}
 }
 
+// TestScriptTemplates proves ?template= seeds a new script with the right
+// title and starter content, and an unknown template falls back to blank.
+func TestScriptTemplates(t *testing.T) {
+	userID := mustCreateUser(t, "sub-tpl", "tpl@example.com", "Tpl")
+	cookie := authCookie(userID, "Tpl")
+
+	cases := []struct {
+		query     string
+		title     string
+		fragment  string
+		empty     bool
+	}{
+		{"feature", "Feature Film", "FADE IN:", false},
+		{"tv", "TV Pilot", "COLD OPEN", false},
+		{"short", "Short Film", "FADE OUT.", false},
+		{"stage", "Stage Play", "ACT I", false},
+		{"youtube", "YouTube Script", "[HOOK", false},
+		{"blank", "Untitled Script", "", true},
+		{"totally-unknown", "Untitled Script", "", true},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/scripts/new?template="+tc.query, nil)
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		newMux().ServeHTTP(rec, req)
+		if rec.Code != http.StatusFound {
+			t.Fatalf("template %s: expected 302, got %d", tc.query, rec.Code)
+		}
+		loc := rec.Header().Get("Location")
+		var id int64
+		if _, err := fmt.Sscanf(loc, "/scripts/%d", &id); err != nil || id == 0 {
+			t.Fatalf("template %s: bad location %q", tc.query, loc)
+		}
+		sc, err := store.GetScript(userID, id)
+		if err != nil {
+			t.Fatalf("template %s: get script: %v", tc.query, err)
+		}
+		if sc.Title != tc.title {
+			t.Errorf("template %s: title = %q, want %q", tc.query, sc.Title, tc.title)
+		}
+		if tc.empty && sc.Content != "" {
+			t.Errorf("template %s: expected empty content, got %q", tc.query, sc.Content[:40])
+		}
+		if !tc.empty && !strings.Contains(sc.Content, tc.fragment) {
+			t.Errorf("template %s: content missing %q", tc.query, tc.fragment)
+		}
+	}
+}
+
+// TestWorkspaceBeginnerHooks verifies the beginner-facing UI is present:
+// the insert/format bar, the cheat-sheet button, and the starter button.
+func TestWorkspaceBeginnerHooks(t *testing.T) {
+	userID := mustCreateUser(t, "sub-beg", "beg@example.com", "Beg")
+	cookie := authCookie(userID, "Beg")
+	id := newScriptViaHandler(t, cookie)
+
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d", id), nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	html := rec.Body.String()
+	for _, want := range []string{
+		"id=\"howto-btn\"", "id=\"starter-btn\"", "id=\"format-bar\"", "btn-insert",
+		"data-element=\"scene\"", "data-element=\"character\"", "data-element=\"dialogue\"",
+		"data-element=\"transition\"", "How to write", "Starter",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("workspace missing beginner UI %q", want)
+		}
+	}
+}
+
+// TestListTemplatePicker verifies the list page offers the template picker.
+func TestListTemplatePicker(t *testing.T) {
+	userID := mustCreateUser(t, "sub-pick", "pick@example.com", "Pick")
+	cookie := authCookie(userID, "Pick")
+
+	req := httptest.NewRequest(http.MethodGet, "/scripts", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	html := rec.Body.String()
+	for _, want := range []string{
+		"new-script-link", "template=feature", "template=tv", "template=short",
+		"template=stage", "template=youtube", "template=blank", "Start a new script",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("list page missing template picker %q", want)
+		}
+	}
+}
+
 func TestSearchAndVersionContent(t *testing.T) {
 	userID := mustCreateUser(t, "sub-search", "search@example.com", "Search")
 	cookie, csrf := authCookieWithCSRF(userID, "Search")

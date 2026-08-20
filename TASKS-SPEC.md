@@ -802,6 +802,43 @@ routes. All verified live.
 
 ---
 
+## Task 24 — Beginner on-ramp: templates, format bar, cheat sheet, starter [DONE]
+
+**Purpose.** Make the app usable by someone who has never written a
+screenplay — the mechanics of Fountain syntax should not be a barrier.
+
+**Scope.**
+- **Script templates.** `?template=` seeds a new script with title +
+  starter content. Six templates: `blank`, `feature` (three-act skeleton
+  with beat prompts), `tv` (cold open + acts), `short`, `stage`
+  (ACT/SCENE + CURTAIN), and `youtube` (hook/intro/points/outro).
+  Unknown template falls back to blank. `TestScriptTemplates` covers
+  title, content fragment, and the blank fallback for every template.
+- **Template picker.** The list page's "+ New Script" now opens a modal
+  with one-click template cards instead of immediately creating a blank
+  script. `TestListTemplatePicker` asserts every template link is present.
+- **Formatting toolbar.** A second toolbar row in the workspace
+  (Insert: Scene heading / Action / Character / Dialogue / ( ) /
+  Transition) drops a Fountain element at the cursor and selects the
+  part to type over (e.g. LOCATION in a scene heading). Selected text is
+  reused, with character cues uppercased. Elements land on their own
+  line with blank-line separation. Logic verified in node (empty
+  editor, append, selection reuse, mid-text insertion).
+- **"How to write" cheat sheet.** A dialog explaining the six elements
+  (what each is, a live example, a tip) with an Insert button per row
+  that drops the element into the page. Focus + Esc managed like the
+  other panels. `TestWorkspaceBeginnerHooks` asserts the buttons and
+  format bar exist.
+- **Beat-sheet starter.** A six-question wizard (hero / goal / obstacle /
+  setting / stakes / ending) generates a scene-by-scene first-draft
+  skeleton — headings, an all-caps character cue, and bracket
+  placeholders that weave in the answers — inserted at the cursor.
+  Placeholder answers make it work even when a field is left blank.
+
+**Acceptance.** `TestScriptTemplates`, `TestWorkspaceBeginnerHooks`, and
+`TestListTemplatePicker` pass; suite green with `-race`; `smoke.sh`
+passes against a fresh build.
+
 ## Task 23 — Last-mile polish: retry semantics, streaks, a11y, restore [DONE]
 
 **Purpose.** Close the remaining day-one gaps: standards-compliant backoff
