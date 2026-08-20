@@ -38,8 +38,6 @@ GOOGLE_OAUTH_CLIENT_SECRET=...
 GOOGLE_OAUTH_REDIRECT_URL=https://your-domain/auth/callback
 SCRIPTWRITER_DB=/opt/scriptwriter/scriptwriter.db
 PORT=8080
-ADSENSE_CLIENT=ca-pub-...        # optional: real ads instead of placeholders
-ADSENSE_SLOT=...                 # optional
 EOF
 
 # 4. Install the unit (from deploy/scriptwriter.service) and start:

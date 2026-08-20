@@ -44,8 +44,6 @@ source). `make dev` generates one for local work.
 | `GOOGLE_OAUTH_REDIRECT_WORKSPACE` | no | Post-login landing (default `/scripts`) |
 | `SCRIPTWRITER_DB` | no | SQLite file path (default `scriptwriter.db`) |
 | `PORT` | no | Listen port (default `8080`) |
-| `ADSENSE_CLIENT` | no | If set, ad slots render real AdSense tags (`ca-pub-…`); otherwise the "your ad here" placeholder |
-| `ADSENSE_SLOT` | no | Ad unit id used when `ADSENSE_CLIENT` is set |
 
 ## Google OAuth setup (5 minutes)
 
@@ -208,8 +206,9 @@ own repository (see "Make it its own repo" below).
 - Dark mode follows the OS setting by default, with a manual auto → dark →
   light toggle (🌓 on the workspace, Theme on the list; persisted in
   `localStorage['sw:theme']`).
-- Ad slots show a "your ad here — contact ae2000@gmail.com" placeholder until
-  `ADSENSE_CLIENT` is set.
+- Ad slots show a "your ad here — contact ae2000@gmail.com" custom banner;
+  the site has no third-party ad network. Replacing the mailto link with a
+  sponsor's details is the whole integration.
 - The save and share rate limiters are per-instance (in-memory); a
   multi-replica deploy would need a shared limiter.
 

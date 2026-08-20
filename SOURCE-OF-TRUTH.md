@@ -20,7 +20,7 @@ services.
 
 **It is a feature-complete prototype on the production path — Phase 1
 hardening is done; what remains needs the user's deployment choices (a
-domain, Google OAuth keys, an AdSense account).** Done and verified: SQLite
+domain and Google OAuth keys).** Done and verified: SQLite
 persistence with per-user ownership, lossless .txt export, hybrid
 local-first storage (offline editing + server sync, $0), DB-backed OAuth
 state (logins survive restarts), CSRF tokens, per-user rate limiting,
@@ -28,7 +28,8 @@ state (logins survive restarts), CSRF tokens, per-user rate limiting,
 loglines + duplicate, an offline scripts list, a formatted editor view, an
 AdSense env-flag, privacy/terms pages, PDF + FDX export, export-all zip,
 smart import, list search, dark mode with a manual toggle, a word count +
-word-goal progress bar, keyboard shortcuts (Tab, Cmd/Ctrl+B/I), read-only
+word-goal progress bar, custom "your ad here" banners (no ad network),
+keyboard shortcuts (Tab, Cmd/Ctrl+B/I), read-only
 share links, and autosave version history with restore. Remaining: an
 external uptime monitor, multi-instance Postgres (only if traffic demands),
 and — critically — actually deploying it (README has the steps). The full
@@ -81,8 +82,6 @@ go vet ./...
 | `GOOGLE_OAUTH_REDIRECT_WORKSPACE` | no | Post-login landing (default `/scripts`) |
 | `SCRIPTWRITER_DB` | no | SQLite file path (default `scriptwriter.db`) |
 | `PORT` | no | Listen port (default `8080`) |
-| `ADSENSE_CLIENT` | no | If set (e.g. `ca-pub-…`), ad slots render real AdSense tags |
-| `ADSENSE_SLOT` | no | Ad unit id used when `ADSENSE_CLIENT` is set |
 
 ## Routes (from `newMux()`)
 
@@ -236,8 +235,9 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
     keeps OS dark as the default.
 8e. **Security headers on every response.** `X-Content-Type-Options:
     nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and
-    a CSP scoped to `'self'` plus inline styles/scripts and the AdSense
-    origins. `newMux` returns `http.Handler` (the headers wrap the mux).
+    a CSP scoped to `'self'` plus inline styles/scripts — no third-party
+    origins, because the site loads nothing external. `newMux` returns
+    `http.Handler` (the headers wrap the mux).
 8f. **Public endpoints are rate-limited by IP.** `/share/*` has no session,
     so the limiter keys on the client IP (honoring `X-Forwarded-For` from
     the trusted proxy) at 60/min.
@@ -328,9 +328,10 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
     `-ldflags` overridable) and the access log's `request_id` (read from
     the stamped header, not a context the logger never saw) mean every
     incident can be pinned to a build and a request.
-9. **Ads behind an env flag.** `ADSENSE_CLIENT` set → real AdSense auto-ad
-   tags in every slot; unset → the "your ad here" placeholder. The user
-   supplies real ad unit ids.
+9. **Custom ad banners, no ad network.** Every slot renders the site's own
+   "your ad here — contact ae2000@gmail.com" creative (a mailto link). The
+   user explicitly chose custom banners over Google AdSense; a real sponsor
+   replaces the mailto link in `adSlotHTML`.
 10. **Rate limiting is per-instance by design.** A fixed-window in-memory
     limiter (120 saves/min/user) on the save endpoint. Sufficient for one
     instance; a shared limiter would be needed only with multiple replicas.
@@ -339,7 +340,7 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
 
 - No external uptime monitor *running* yet (needs the live deployment; README
   documents the free UptimeRobot / Better Stack setup).
-- Real AdSense account + ad unit ids not supplied yet (flag is ready).
+
 - Multi-instance Postgres — only if traffic demands; SQLite shared-file is
   the current model.
 - PDF export maps non-Latin-1 characters to `?` (Courier base-14 can't

@@ -74,26 +74,10 @@ type sessionData struct {
 	Script      string `json:"script,omitempty"`
 }
 
-// adSlotHTML is the creative shown in every ad slot. When ADSENSE_CLIENT is
-// set it renders a real AdSense auto-ad tag; otherwise it shows the
-// placeholder with a mailto link so prospective advertisers can act on it.
-var adSlotHTML template.HTML
-
-func init() {
-	if client := os.Getenv("ADSENSE_CLIENT"); client != "" {
-		slot := os.Getenv("ADSENSE_SLOT")
-		if slot == "" {
-			slot = "1234567890" // replace with a real ad unit id
-		}
-		adSlotHTML = template.HTML(
-			`<ins class="adsbygoogle" style="display:block" data-ad-client="` + client +
-				`" data-ad-slot="` + slot + `" data-ad-format="auto" data-full-width-responsive="true"></ins>` +
-				`<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=` + client + `" crossorigin="anonymous"></script>` +
-				`<script>(adsbygoogle = window.adsbygoogle || []).push({});</script>`)
-	} else {
-		adSlotHTML = template.HTML(`Your ad here &mdash; <a href="mailto:ae2000@gmail.com">contact ae2000@gmail.com</a>`)
-	}
-}
+// adSlotHTML is the custom creative shown in every ad slot — the site's own
+// banner ("your ad here" with a mailto link), never a third-party ad tag.
+// The user explicitly chose custom banners over Google AdSense.
+var adSlotHTML = template.HTML(`Your ad here &mdash; <a href="mailto:ae2000@gmail.com">contact ae2000@gmail.com</a>`)
 
 // WorkspaceData is the model for the script editing page.
 type WorkspaceData struct {
@@ -3427,7 +3411,7 @@ func (sr *statusRecorder) WriteHeader(code int) {
 
 // withSecurityHeaders sets a consistent set of hardening headers on every
 // response. The CSP allows inline styles/scripts (the templates use them)
-// and Google AdSense's script + iframe origins when ads are enabled.
+// and nothing else — the site loads no third-party resources.
 func withSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -3436,10 +3420,9 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-XSS-Protection", "0") // modern browsers ignore this; kept for old proxies
 		w.Header().Set("Content-Security-Policy",
 			"default-src 'self'; "+
-				"script-src 'unsafe-inline' https://pagead2.googlesyndication.com; "+
+				"script-src 'unsafe-inline'; "+
 				"style-src 'unsafe-inline'; "+
 				"img-src 'self' data: https:; "+
-				"frame-src https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com; "+
 				"connect-src 'self'")
 		next.ServeHTTP(w, r)
 	})
@@ -3607,7 +3590,6 @@ func run() error {
 	slog.SetDefault(logger)
 	logger.Info("scriptwriter starting", "port", port, "db", dbPath,
 		"version", appVersion(),
-		"adsense", os.Getenv("ADSENSE_CLIENT") != "",
 	)
 
 	mux := newMux()

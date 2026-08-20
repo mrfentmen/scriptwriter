@@ -199,9 +199,11 @@ and export to .txt to continue in a text file."
 
 ## Phase 3 — Monetization and scale
 
-10. **Ads — DONE (scaffolding).** Every slot renders a real AdSense auto-ad
-    tag when `ADSENSE_CLIENT` is set; otherwise the "your ad here — contact
-    ae2000@gmail.com" placeholder. Real ad unit ids are the user's to supply.
+10. **Ads — DONE (custom banners).** Every slot renders the site's own
+    "your ad here — contact ae2000@gmail.com" creative (a mailto link). The
+    user chose custom banners over Google AdSense, so there is no ad
+    network integration at all — a real sponsor just replaces the mailto
+    link in `adSlotHTML`.
 11. **Multi-instance readiness — PENDING.** With OAuth state in the DB and
     SQLite being single-writer, scaling horizontally needs either a shared
     Postgres (the clean long-term move) or sticky sessions. Decide based on

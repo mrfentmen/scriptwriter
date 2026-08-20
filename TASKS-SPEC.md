@@ -394,22 +394,22 @@ keystroke. All client-side.
 
 ---
 
-## Task 13 — Ads integration [DONE — scaffolding]
+## Task 13 — Ads: custom banners (no ad network) [DONE]
 
 **Purpose.** Monetize without breaking dev. All pages render a visible
 placeholder creative ("Your ad here — contact ae2000@gmail.com",
 mailto-linked) in their ad slots; the workspace carries both a banner and an
 interstitial slot.
 
-**Scope.** When `ADSENSE_CLIENT` (e.g. `ca-pub-…`) is set, every slot renders
-a real AdSense auto-ad tag (`adsbygoogle` + async loader + push); otherwise
-the placeholder shows. `ADSENSE_SLOT` overrides the ad unit id. One
-`adSlotHTML` var computed at startup.
+**Scope.** The user chose custom banners over Google AdSense: `adSlotHTML`
+(a startup constant) renders the site's own "your ad here" creative in every
+slot — there is no ad network integration, no third-party script, and no
+CSP exception for ad origins. A real sponsor replaces the mailto link.
 
-**Acceptance criteria.** Setting `ADSENSE_CLIENT` swaps placeholders for
-real AdSense tags site-wide (visible in page source); without it, dev stays
-clean. The live AdSense account and real ad unit ids are the user's to
-supply — deployment keys pending.
+**Acceptance criteria.** Every page renders the banner with the mailto link
+(verified by the smoke test's "login ad slot" check); the CSP allows no
+third-party origins. AdSense env vars (`ADSENSE_CLIENT`/`ADSENSE_SLOT`)
+were removed from the code and docs.
 
 ---
 
@@ -507,8 +507,8 @@ limit, security headers) and proving the backup story with a test.
   because those routes have no session to limit by.
 - **Security headers.** Every response gets `X-Content-Type-Options:
   nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a
-  CSP that permits inline styles/scripts (the templates need them) and the
-  AdSense origins when ads are enabled.
+  CSP that permits inline styles/scripts (the templates need them) and no
+  third-party origins — the site loads nothing external.
 - **Backup test.** `TestBackupScript` seeds a temp DB, runs
   `scripts/backup.sh`, and asserts the snapshot exists, passes integrity,
   and reads back the script via a fresh store connection. Skips gracefully
