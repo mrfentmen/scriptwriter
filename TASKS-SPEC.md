@@ -800,6 +800,59 @@ routes. All verified live.
 
 ---
 
+## Task 23 — Last-mile polish: retry semantics, streaks, a11y, restore [DONE]
+
+**Purpose.** Close the remaining day-one gaps: standards-compliant backoff
+signals, writer motivation, screen-reader navigation, a reversible restore
+path, container hardening, and honest version identity.
+
+**Scope.**
+- **Retry-After on 429s.** All three rate limiters (save/share/login) emit
+  the standard `Retry-After` header (seconds until the window resets)
+  alongside `X-RateLimit-*`, so proxies and client code can back off
+  precisely. `TestBranded429` asserts it is present and >= 1 second.
+- **Writing streak.** The workspace footer shows "streak: N day(s)" —
+  consecutive days with words written, counted from `sw:daily` (an
+  untouched morning doesn't reset the streak; a gap does). Logic verified
+  in node against real calendar data.
+- **Share-page printing.** The public share page gains a "Print / Save as
+  PDF" button and `@media print` CSS that hides the actions/footer and
+  prints just the script.
+- **Skip-to-content links.** Workspace, list, trash, account, and login
+  pages open with a visually-hidden "Skip to content" link that appears
+  on keyboard focus and jumps to `#main` (the a11y-recommended nav
+  bypass). Audited: no external links use `target="_blank"` without
+  protection — there are none, so nothing to fix.
+- **Docker runs unprivileged.** The final image creates a `scriptwriter`
+  user (uid 10001), `USER scriptwriter`, with the app + DB under
+  `/home/scriptwriter`. `apk add curl` runs before the privilege drop.
+  deploy/README documents the volume chown.
+- **Restore script.** `scripts/restore.sh BACKUP [DB_PATH] [--yes]`
+  verifies the backup with `integrity_check`, refuses to run while the app
+  is writing (WAL present), snapshots the pre-restore DB
+  (`*.pre-restore-*`) so the restore is itself reversible, and requires an
+  explicit `--yes`. `TestRestoreScript` covers the refusal and a real
+  restore round-trip.
+- **Version identity.** Every response carries `X-App-Version` (from Go
+  build info; `dev` under a plain build, overrideable via `-ldflags`), and
+  the startup log reports it — knowing exactly which build is serving is
+  the first step of any incident.
+- **Real bug found by browser dogfooding: unknown paths returned 200.**
+  `handleHome` is registered at `/`, which also catches *every* unmatched
+  path — so `/nope` rendered the login page with 200. It now renders the
+  branded 404 for any non-root path. `TestUnknownPathIs404` guards it.
+  The dogfood also caught `request_id=<nil>` in the access log: the
+  logging middleware read the id from a context it never received; it now
+  reads the stamped response header.
+
+**Acceptance criteria.** `TestUnknownPathIs404`, `TestAppVersionHeader`,
+`TestRestoreScript`, and the extended `TestBranded429` (Retry-After) are
+all green; the full suite passes with `-race`; `scripts/smoke.sh` passes
+live; the public surface (login, privacy, terms, branded 404, sitemap) was
+verified in a real browser with screenshots.
+
+---
+
 ## Definition of done for the whole effort
 
 Every [PENDING] task above is checked off, `go test ./...` is green in CI,

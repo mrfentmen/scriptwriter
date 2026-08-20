@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -164,6 +165,8 @@ var workspaceHTML = `<!doctype html>
 			}
 		}
 		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: var(--bg); color: var(--text);}
+		.skip-link {position: absolute; left: -9999px; top: 0; z-index: 100; background: var(--accent); color: #fff; padding: 0.5rem 1rem; border-radius: 0 0 4px 0; text-decoration: none;}
+		.skip-link:focus {left: 0;}
 		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border);}
 		.header h1 {margin: 0; font-size: 1.5rem;}
 		.user-info {color: var(--muted); font-size: 0.9rem;}
@@ -244,12 +247,13 @@ var workspaceHTML = `<!doctype html>
 	</script>
 </head>
 <body>
+	<a href="#main" class="skip-link">Skip to content</a>
 	<div class="header">
 		<h1>ScriptWriter</h1>
 		<div class="user-info">{{.UserName}}</div>
 		<a href="/logout" class="btn">Logout</a>
 	</div>
-	<div class="toolbar">
+	<div class="toolbar" id="main">
 		<a href="/scripts" class="btn" id="my-scripts-link">My Scripts</a>
 		<label for="script-title" class="visually-hidden">Script title</label>
 		<input type="text" id="script-title" class="title-input" value="{{.Script.Title}}" placeholder="Untitled Script">
@@ -309,7 +313,7 @@ var workspaceHTML = `<!doctype html>
 	<div class="formatted-view" id="formatted-view" hidden></div>
 	</div>
 	<div class="ad-interstitial" id="ad-interstitial">{{index .AdSlots "ad-interstitial"}}</div>
-	<div class="footer"><span id="word-count" class="word-count"></span><span id="goal-area" style="display:none"> &middot; <span class="goal-bar"><span class="fill" id="goal-fill"></span></span> <span id="goal-label"></span></span> &middot; <span id="today-words" class="word-count"></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
+	<div class="footer"><span id="word-count" class="word-count"></span><span id="goal-area" style="display:none"> &middot; <span class="goal-bar"><span class="fill" id="goal-fill"></span></span> <span id="goal-label"></span></span> &middot; <span id="today-words" class="word-count"></span> &middot; <span id="streak" class="word-count"></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
 	<script>
 		var SAMPLE_SCREENPLAY = "FADE IN:\n\nINT. COFFEE SHOP - DAY\n\nA quiet corner table. Morning light through the window.\n\nJULIA (20s)\nLattes have gotten expensive.\n\nSAM (20s)\nEverything has.\n\nJulia slides a notebook across the table. SAM picks it up.\n\nSAM\nIs this the whole script?\n\nJULIA\nIt's a start.\n\nEXT. COFFEE SHOP - CONTINUOUS\n\nThe street is waking up. Julia drains her cup and stands.\n\nJULIA\nFinish it with me.\n\nFADE OUT.";
 		(function () {
@@ -333,6 +337,7 @@ var workspaceHTML = `<!doctype html>
 			var formattedView = document.getElementById('formatted-view');
 			var wordCountEl = document.getElementById('word-count');
 			var todayWordsEl = document.getElementById('today-words');
+			var streakEl = document.getElementById('streak');
 			var goalArea = document.getElementById('goal-area');
 			var goalFill = document.getElementById('goal-fill');
 			var goalLabel = document.getElementById('goal-label');
@@ -607,6 +612,29 @@ var workspaceHTML = `<!doctype html>
 					return all[k];
 				} catch (e) { return null; }
 			}
+			// Consecutive days with any words written, counting back from today
+			// (or yesterday, if today isn't tracked yet — the streak survives a
+			// not-yet-written morning).
+			function currentStreak() {
+				try {
+					var all = JSON.parse(localStorage.getItem('sw:daily') || '{}');
+					var d = new Date();
+					var streak = 0;
+					var day = todayKey();
+					// If today has no words yet, start counting from yesterday so
+					// an untouched morning doesn't reset a live streak.
+					if (!all[day]) {
+						d.setDate(d.getDate() - 1);
+						day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+					}
+					while (all[day] > 0) {
+						streak++;
+						d.setDate(d.getDate() - 1);
+						day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+					}
+					return streak;
+				} catch (e) { return 0; }
+			}
 
 			// --- word count / page estimate (screenplay ≈ 500 words/page) ---
 			function updateStats() {
@@ -615,6 +643,7 @@ var workspaceHTML = `<!doctype html>
 				var today = recordWords(words);
 				wordCountEl.textContent = words + ' words · ~' + pages + ' pages';
 				todayWordsEl.textContent = today ? 'today: ' + today : '';
+				streakEl.textContent = currentStreak() ? 'streak: ' + currentStreak() + (currentStreak() === 1 ? ' day' : ' days') : '';
 				var goal = parseInt(goalInput.value, 10) || 0;
 				if (goal > 0) {
 					goalArea.style.display = '';
@@ -1204,6 +1233,8 @@ var scriptsListHTML = `<!doctype html>
 			}
 		}
 		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: var(--bg); color: var(--text);}
+		.skip-link {position: absolute; left: -9999px; top: 0; z-index: 100; background: var(--accent); color: #fff; padding: 0.5rem 1rem; border-radius: 0 0 4px 0; text-decoration: none;}
+		.skip-link:focus {left: 0;}
 		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border);}
 		.header h1 {margin: 0; font-size: 1.5rem;}
 		.user-info {color: var(--muted); font-size: 0.9rem;}
@@ -1238,6 +1269,7 @@ var scriptsListHTML = `<!doctype html>
 	</script>
 </head>
 <body>
+	<a href="#main" class="skip-link">Skip to content</a>
 	<div class="header">
 		<h1>ScriptWriter</h1>
 		<div class="user-info">{{.UserName}}</div>
@@ -1246,7 +1278,7 @@ var scriptsListHTML = `<!doctype html>
 		<a href="/logout" class="btn">Logout</a>
 	</div>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
-	<div class="list-actions">
+	<div class="list-actions" id="main">
 		<a href="/scripts/new" class="btn btn-primary" id="new-script-link">+ New Script</a>
 		{{if .Scripts}}<a href="/scripts/export-all" class="btn">Export all (.zip)</a>{{end}}
 		<a href="/scripts/export-account" class="btn">Export my data (.json)</a>
@@ -1444,6 +1476,8 @@ var trashHTML = `<!doctype html>
 			}
 		}
 		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: var(--bg); color: var(--text);}
+		.skip-link {position: absolute; left: -9999px; top: 0; z-index: 100; background: var(--accent); color: #fff; padding: 0.5rem 1rem; border-radius: 0 0 4px 0; text-decoration: none;}
+		.skip-link:focus {left: 0;}
 		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border);}
 		.header h1 {margin: 0; font-size: 1.5rem;}
 		.user-info {color: var(--muted); font-size: 0.9rem;}
@@ -1472,13 +1506,14 @@ var trashHTML = `<!doctype html>
 	</script>
 </head>
 <body>
+	<a href="#main" class="skip-link">Skip to content</a>
 	<div class="header">
 		<h1>Trash</h1>
 		<div class="user-info">{{.UserName}}</div>
 		<a href="/scripts" class="btn">My Scripts</a>
 	</div>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
-	<p class="note">Deleted scripts stay here until you restore them or delete them permanently. Version history is preserved.</p>
+	<p class="note" id="main">Deleted scripts stay here until you restore them or delete them permanently. Version history is preserved.</p>
 	{{if .Scripts}}
 	<form method="POST" action="/scripts/trash/empty" style="margin-bottom:1rem" data-confirm="Permanently delete ALL {{len .Scripts}} trashed scripts? This cannot be undone.">
 		<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
@@ -1582,6 +1617,8 @@ var accountHTML = `<!doctype html>
 			}
 		}
 		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text);}
+		.skip-link {position: absolute; left: -9999px; top: 0; z-index: 100; background: var(--accent); color: #fff; padding: 0.5rem 1rem; border-radius: 0 0 4px 0; text-decoration: none;}
+		.skip-link:focus {left: 0;}
 		.box {max-width: 560px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 2rem;}
 		h1 {margin-top: 0;}
 		.field {margin: 1rem 0;}
@@ -1596,7 +1633,8 @@ var accountHTML = `<!doctype html>
 	</style>
 </head>
 <body>
-	<div class="box">
+	<a href="#main" class="skip-link">Skip to content</a>
+	<div class="box" id="main">
 		<h1>Account</h1>
 		<p class="meta">{{.UserName}} &middot; {{.Email}}</p>
 		<p class="meta">{{.ScriptCount}} script(s) on file</p>
@@ -1655,6 +1693,8 @@ var loginHTML = `<!doctype html>
 			}
 		}
 		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text);}
+		.skip-link {position: absolute; left: -9999px; top: 0; z-index: 100; background: var(--accent); color: #fff; padding: 0.5rem 1rem; border-radius: 0 0 4px 0; text-decoration: none;}
+		.skip-link:focus {left: 0;}
 		.login-container {max-width: 420px; margin: 2rem auto; padding: 2rem; border: 1px solid var(--border); border-radius: 8px; background: var(--card); box-shadow: 0 2px 8px rgba(0,0,0,0.1);}
 		h1 {text-align: center; margin-bottom: 1.5rem; color: var(--text);}
 		.site-logo {text-align: center; margin-bottom: 1.5rem; color: var(--accent); font-weight: bold; font-size: 1.8rem;}
@@ -1677,8 +1717,9 @@ var loginHTML = `<!doctype html>
 	</script>
 </head>
 <body>
+	<a href="#main" class="skip-link">Skip to content</a>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
-	<div class="login-container">
+	<div class="login-container" id="main">
 		<div class="site-logo">ScriptWriter</div>
 		<h1>Welcome Back</h1>
 		<p>Please sign in with your Google account to access your screenplay workspace.</p>
@@ -1752,6 +1793,16 @@ var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
 
 // randomHex returns n random bytes hex-encoded. It is used for request ids
 // (and anything else that needs a short, non-URL-hostile identifier).
+// appVersion reports the build's module version for logs and headers. With a
+// plain `go build` this is "(devel)"; set it via `-ldflags "-X main.appVersion=v1.2.3"`
+// or the standard `go build -buildvcs` VCS stamp. Always returns non-empty.
+var appVersion = func() string {
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return "dev"
+}
+
 func randomHex(n int) string {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
@@ -1872,6 +1923,13 @@ func requireUser(w http.ResponseWriter, r *http.Request) *sessionData {
 }
 
 func handleHome(w http.ResponseWriter, r *http.Request) {
+	// handleHome is registered at "/", which also catches every unmatched
+	// path. Anything that is not literally the root is a true 404 — render
+	// the branded page instead of silently showing the login page.
+	if r.URL.Path != "/" {
+		renderError(w, http.StatusNotFound, "That page does not exist.")
+		return
+	}
 	s := getSession(r)
 	if s == nil || s.UserID == 0 {
 		renderLogin(w)
@@ -3326,6 +3384,12 @@ var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
 		.btn {display: inline-block; padding: 0.5rem 1rem; border-radius: 4px; background: var(--ok-bg); color: var(--ok-text); text-decoration: none; font-size: 0.9rem;}
 		.footer {max-width: 760px; margin: 1.5rem auto 0; font-size: 0.8rem; color: var(--muted); text-align: center;}
 		.footer a {color: var(--accent); text-decoration: none;}
+		@media print {
+			.actions, .footer {display: none;}
+			body {background: #fff; padding: 0; color: #000;}
+			.share {border: none; padding: 0;}
+			pre {font-size: 0.9rem;}
+		}
 	</style>
 	<script>
 		(function () {
@@ -3343,7 +3407,7 @@ var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
 		{{if .Byline}}<p class="byline">{{.Byline}}</p>{{end}}
 		{{if .Logline}}<p class="logline">{{.Logline}}</p>{{end}}
 		<pre>{{.Formatted}}</pre>
-		<div class="actions"><a class="btn" href="{{.DownloadURL}}">Download .txt</a> <a class="btn" href="{{.DownloadURL}}/pdf">Download PDF</a></div>
+		<div class="actions"><a class="btn" href="{{.DownloadURL}}">Download .txt</a> <a class="btn" href="{{.DownloadURL}}/pdf">Download PDF</a> <button type="button" class="btn" id="share-print-btn" onclick="window.print()">Print / Save as PDF</button></div>
 	</div>
 	<div class="footer"><a href="/">ScriptWriter</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
 </body>
@@ -3435,6 +3499,7 @@ func withRequestID(next http.Handler) http.Handler {
 			id = fmt.Sprintf("%d-%s", time.Now().UnixNano(), randomHex(8))
 		}
 		w.Header().Set("X-Request-Id", id)
+		w.Header().Set("X-App-Version", appVersion())
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqIDKey{}, id)))
 	})
 }
@@ -3451,7 +3516,7 @@ func withLogging(logger *slog.Logger, next http.Handler) http.Handler {
 			"status", rec.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 			"remote", r.RemoteAddr,
-			"request_id", r.Context().Value(reqIDKey{}),
+			"request_id", rec.Header().Get("X-Request-Id"),
 		)
 	})
 }
@@ -3541,6 +3606,7 @@ func run() error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
 	logger.Info("scriptwriter starting", "port", port, "db", dbPath,
+		"version", appVersion(),
 		"adsense", os.Getenv("ADSENSE_CLIENT") != "",
 	)
 

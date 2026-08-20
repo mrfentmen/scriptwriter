@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -842,6 +843,30 @@ func TestTrashLifecycle(t *testing.T) {
 	}
 }
 
+// TestUnknownPathIs404 verifies that any unmatched path renders the branded
+// 404 instead of silently falling through to the login page.
+func TestUnknownPathIs404(t *testing.T) {
+	mux := newMux()
+	for _, path := range []string{"/nope", "/definitely/not/a/route", "/loginx"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: expected 404, got %d", path, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "Back to ScriptWriter") {
+			t.Errorf("%s: expected branded 404 page", path)
+		}
+	}
+	// The root itself still works (login page when logged out).
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Welcome Back") {
+		t.Errorf("/: expected login page, got %d", rec.Code)
+	}
+}
+
 func TestStaticAssetsAndErrorPage(t *testing.T) {
 	mux := newMux()
 
@@ -1566,6 +1591,85 @@ func TestSingleScriptJSONExportAndSitemap(t *testing.T) {
 	}
 }
 
+// TestAppVersionHeader verifies every response carries X-App-Version and the
+// startup version helper returns a sane value.
+func TestAppVersionHeader(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/privacy", nil)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	v := rec.Header().Get("X-App-Version")
+	if v == "" {
+		t.Error("missing X-App-Version header")
+	}
+	if v == "(devel)" {
+		t.Errorf("X-App-Version should never leak the Go default, got %q", v)
+	}
+}
+
+// TestRestoreScript covers scripts/restore.sh: it must refuse without the
+// confirmation flag, then restore a seeded database from a backup.
+func TestRestoreScript(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 CLI not installed; skipping restore script test")
+	}
+	dir := t.TempDir()
+	db := filepath.Join(dir, "live.db")
+	backup := filepath.Join(dir, "backup.db")
+
+	// Seed a live DB with a script, then make a backup of it.
+	st, err := openStore(db)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	uid, err := st.UpsertUser("sub-rs", "rs@example.com", "RS")
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if _, err := st.CreateScript(uid, "Restore Target"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	st.Close()
+
+	script := filepath.Join("scripts", "restore.sh")
+
+	// Make a real backup of the seeded DB with sqlite3 .backup (restore.sh
+	// runs integrity_check on the backup, so it must be a real DB).
+	cmd := exec.Command("bash", "-c", "sqlite3 "+db+" \".backup '"+backup+"'\"")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("make backup: %v\n%s", err, out)
+	}
+
+	// Without --yes it refuses and leaves the live DB untouched.
+	cmd = exec.Command("bash", script, backup, db)
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("restore without --yes should fail, got: %s", out)
+	}
+	st2, err := openStore(db)
+	if err != nil {
+		t.Fatalf("live db must survive a refused restore: %v", err)
+	}
+	st2.Close()
+
+	// Trash the live DB, then restore from the backup with --yes.
+	if err := os.Remove(db); err != nil {
+		t.Fatalf("remove live db: %v", err)
+	}
+	cmd = exec.Command("bash", script, backup, db, "--yes")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("restore --yes failed: %v\n%s", err, out)
+	}
+	st4, err := openStore(db)
+	if err != nil {
+		t.Fatalf("restored db not readable: %v", err)
+	}
+	defer st4.Close()
+	scripts, err := st4.ListScripts(uid)
+	if err != nil || len(scripts) != 1 || scripts[0].Title != "Restore Target" {
+		t.Errorf("restored content wrong: %d scripts (err %v)", len(scripts), err)
+	}
+}
+
 // TestBulkRestoreFromTrash verifies restoring several trashed scripts at once
 // via the bulk-restore endpoint.
 func TestBulkRestoreFromTrash(t *testing.T) {
@@ -1639,6 +1743,13 @@ func TestBranded429(t *testing.T) {
 		if rec.Header().Get("X-RateLimit-Remaining") != "0" {
 			t.Errorf("429 should report 0 remaining, got %q", rec.Header().Get("X-RateLimit-Remaining"))
 		}
+		// The standard Retry-After header must be present so proxies and
+		// clients know when the window resets.
+		if ra := rec.Header().Get("Retry-After"); ra == "" {
+			t.Error("429 missing Retry-After header")
+		} else if secs, err := strconv.Atoi(ra); err != nil || secs < 1 {
+			t.Errorf("Retry-After should be seconds >= 1, got %q", ra)
+		}
 	}
 }
 
@@ -1654,7 +1765,7 @@ func TestWorkspaceBatchHooks(t *testing.T) {
 	rec := httptest.NewRecorder()
 	newMux().ServeHTTP(rec, req)
 	html := rec.Body.String()
-	for _, want := range []string{"focus-btn", "today-words", "find-input", "find-next", "find-prev", "export-json-link"} {
+	for _, want := range []string{"focus-btn", "today-words", "streak", "find-input", "find-next", "find-prev", "export-json-link"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("workspace missing %q", want)
 		}

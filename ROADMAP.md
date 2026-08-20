@@ -185,6 +185,18 @@ and export to .txt to continue in a text file."
     overlay panels are keyboard/screen-reader friendly (focus + Esc), and
     rate-limit hits render the branded error page instead of plain text.
 
+9j. **Last-mile polish — DONE.** 429s carry the standard `Retry-After`
+    header; the footer shows a writing streak; the share page prints
+    cleanly (button + print CSS); every main page has a skip-to-content
+    link; the Docker image runs as an unprivileged user;
+    `scripts/restore.sh` restores from a backup safely (integrity check,
+    refuses while the app runs, reversible, `--yes` required); responses
+    identify their build via `X-App-Version`. Browser dogfooding of the
+    public surface caught two real bugs, both fixed: unknown paths
+    silently returned the login page with 200 (now a branded 404), and
+    the access log's request_id was always `<nil>` (now read from the
+    stamped header).
+
 ## Phase 3 — Monetization and scale
 
 10. **Ads — DONE (scaffolding).** Every slot renders a real AdSense auto-ad

@@ -149,7 +149,9 @@ script's owner → 404.
 | `Dockerfile` | Static alpine image, copies all `*.go`, builds `scriptwriting-app` |
 | `Makefile` | `make dev/test/vet/backup/docker` |
 | `scripts/backup.sh` | Consistent SQLite snapshot + integrity check + retention |
-| `.github/workflows/ci.yml` | vet + test + docker build on push/PR |
+| `scripts/restore.sh` | Verified, guarded restore from a backup (integrity check, refuses while app runs, pre-restore snapshot, requires `--yes`) |
+| `deploy/` | systemd unit + Caddyfile + deploy README (bare-binary and Docker paths) |
+| `.github/workflows/ci.yml` | vet + test (-race) + docker build + boot-and-smoke on push/PR |
 | `README.md` | Setup, OAuth console steps, deploy, backup, docs index |
 | `ROADMAP.md` | Phased production plan with acceptance criteria |
 | `VOWS.md` | The promises (losslessness, ownership, fail-loud, simplicity, honesty) |
@@ -316,7 +318,16 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
     Vow #9 (nothing locked in) is met at every granularity.
 8z. **Rate-limit pages are branded, not bare.** The limiters render the
     themed error template with a real 429 (and the X-RateLimit headers), so
-    a throttled user gets an explanation, not a plain text wall.
+    a throttled user gets an explanation, not a plain text wall. The
+    standard `Retry-After` header tells proxies exactly when the window
+    resets.
+8aa. **Unknown paths are true 404s.** `handleHome` is the catch-all for
+    `/`, which previously swallowed every unmatched path and rendered the
+    login page with 200. Any non-root path now renders the branded 404.
+8ab. **Versions travel with responses.** `X-App-Version` (Go build info;
+    `-ldflags` overridable) and the access log's `request_id` (read from
+    the stamped header, not a context the logger never saw) mean every
+    incident can be pinned to a build and a request.
 9. **Ads behind an env flag.** `ADSENSE_CLIENT` set → real AdSense auto-ad
    tags in every slot; unset → the "your ad here" placeholder. The user
    supplies real ad unit ids.

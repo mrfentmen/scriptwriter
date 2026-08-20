@@ -98,3 +98,24 @@ systemctl start scriptwriter
 ```
 
 Migrations run automatically at startup; the DB file is backward compatible.
+
+## Restoring from a backup
+
+```bash
+systemctl stop scriptwriter                     # required — see below
+/opt/scriptwriter/scripts/restore.sh /opt/scriptwriter/backups/scriptwriter-2026-08-20T030000.db --yes
+systemctl start scriptwriter
+```
+
+`restore.sh` refuses to run while the app is writing (it checks for a WAL
+file), snapshots the current database first (`*.pre-restore-*`), and needs
+an explicit `--yes`. There is no `-f`; replacing the live database is a
+moment of truth.
+
+## Container security
+
+The image runs as an unprivileged user (`scriptwriter`, uid 10001) with the
+DB under `/home/scriptwriter`. If you mount a volume for the database,
+chown it to that uid: `docker run -v /opt/scriptwriter:/home/scriptwriter`
+works when `/opt/scriptwriter` is writable by uid 10001 (`chown 10001:10001`
+on the host).

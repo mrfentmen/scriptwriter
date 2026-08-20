@@ -138,7 +138,15 @@ is running. One command:
 
 Cron: `0 3 * * * /opt/scriptwriter/scripts/backup.sh >> /var/log/sw-backup.log 2>&1`
 
-Restore: `sqlite3 scriptwriter.db ".restore '/backups/scriptwriter-….db'"`
+Restore is one command too, and it is deliberately careful — it refuses to
+run while the app is still writing to the DB, snapshots the current database
+first so the restore is reversible, and requires an explicit `--yes`:
+
+```bash
+./scripts/restore.sh ./backups/scriptwriter-2026-08-20T030000.db --yes
+```
+
+(There is no `-f`: replacing the live database is a moment of truth.)
 
 **Also tell your users:** the .txt export is the durable copy. Backups are
 the safety net; the export is the point.
@@ -164,6 +172,25 @@ own repository (see "Make it its own repo" below).
 | `CONSTITUTION.md` | Architecture rules (stack, data model, routing, sessions) |
 | `TASKS-SPEC.md` | Task-by-task spec with mechanical acceptance criteria |
 | `SOURCE-OF-TRUTH.md` | Canonical reference: routes, schema, env vars, decisions |
+
+## Troubleshooting
+
+- **"Fatal: SCRIPTWRITER_SESSION_SECRET is required"** — the app refuses to
+  start without it on purpose. Generate one: `openssl rand -hex 32`. Use the
+  *same* value across restarts, or every existing session cookie becomes
+  invalid.
+- **Login says "Secure cookies require HTTPS" or cookies don't stick** —
+  session cookies are `Secure`; over plain `http://localhost` they are not
+  sent. Serve behind HTTPS (Caddy/ngrok) or a local TLS proxy. In
+  production TLS is required.
+- **`sqlite3: not found` when running backup/restore** — install the CLI
+  (`apt install sqlite3` / `brew install sqlite3`). The Go app itself is
+  pure Go and needs nothing.
+- **Port already in use** — `PORT=8081` to move it. The container listens
+  on `PORT` (default 8080).
+- **A share link shows the homepage instead of the script** — this was a
+  real bug (URL-unsafe share tokens) and is fixed; if you ever see it on an
+  old link, revoke and re-share. New links are safe.
 
 ## Known limitations (honest)
 
