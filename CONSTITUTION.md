@@ -112,6 +112,16 @@ routing. The canonical table:
 | POST   | `/scripts/{id}/duplicate`        | `handleDuplicateScript` |
 | GET    | `/scripts/{id}/download`         | `handleDownloadScript`  |
 | GET    | `/scripts/{id}/export/fountain`  | `handleExportFountain`  |
+| GET    | `/scripts/{id}/export/fdx`       | `handleExportFDX`       |
+| GET    | `/scripts/{id}/export/html`      | `handleExportHTML`      |
+| GET    | `/scripts/export-all`            | `handleExportAll`       |
+| GET    | `/scripts/export-account`        | `handleExportAccount`   |
+| POST   | `/scripts/{id}/share`            | `handleShareCreate`     |
+| POST   | `/scripts/{id}/share/revoke`     | `handleShareRevoke`     |
+| GET    | `/scripts/{id}/history`          | `handleHistory`         |
+| POST   | `/scripts/{id}/restore/{version}`| `handleRestore`         |
+| GET    | `/share/{token}`                 | `limitShare(handleSharePage)` |
+| GET    | `/share/{token}/download`        | `limitShare(handleShareDownload)` |
 
 Rules:
 
@@ -120,12 +130,15 @@ Rules:
   method that mutates state is a violation.
 - `{id}` is validated (`strconv.ParseInt`, `> 0`) before use; a bad id is a
   404, never a query against the DB.
-- Mutating endpoints (`save`, `delete`, `duplicate`, `new`) are `POST` and
-  **must validate the per-session CSRF token** (header/JSON body for save,
-  `_csrf` form field for delete/duplicate). Downloads are `GET`. There is no
-  `PUT`/`PATCH`/`DELETE` HTTP verb usage; do not add verbs without a
-  constitutional amendment.
-- The save endpoint is wrapped in `rateLimited` (120 saves/min/user).
+- Mutating endpoints (`save`, `delete`, `duplicate`, `share`, `revoke`,
+  `restore`) are `POST` and **must validate the per-session CSRF token**
+  (header/JSON body for save, `_csrf` form field for the rest). Downloads
+  are `GET`. There is no `PUT`/`PATCH`/`DELETE` HTTP verb usage; do not add
+  verbs without a constitutional amendment.
+- The save endpoint is wrapped in `rateLimited` (120 saves/min/user); the
+  public `/share/*` endpoints are wrapped in `limitShare` (60/min/IP).
+- Every response passes through `withSecurityHeaders` (CSP, nosniff,
+  X-Frame-Options, Referrer-Policy).
 
 ## Article VI — The session and request lifecycle
 

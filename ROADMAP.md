@@ -116,6 +116,17 @@ and export to .txt to continue in a text file."
       pre-paint script, and auto → dark → light toggle buttons on the
       workspace and list (OS dark stays the default).
 
+9c. **Reading, exporting, and hardening extras — DONE.** The export
+    family is complete: HTML (self-contained, print-friendly), FDX, PDF
+    with a title page, .txt, Fountain, and a whole-library .zip — plus a
+    full account JSON export so nothing is ever locked in. The workspace
+    gains a Stats panel (scene index with per-scene word counts, character
+    index with cue counts) and the list gains client-side sorting. The
+    public share endpoints are now rate-limited by IP, every response
+    carries hardening headers (CSP, nosniff, frame, referrer), version
+    history shows content snippets, and the backup script is proven by an
+    automated test.
+
 ## Phase 3 — Monetization and scale
 
 10. **Ads — DONE (scaffolding).** Every slot renders a real AdSense auto-ad

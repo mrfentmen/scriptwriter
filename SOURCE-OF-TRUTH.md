@@ -105,13 +105,15 @@ go vet ./...
 | GET | `/scripts/{id}/download/pdf` | `handleDownloadPDF` | required + owner |
 | GET | `/scripts/{id}/export/fountain` | `handleExportFountain` | required + owner |
 | GET | `/scripts/{id}/export/fdx` | `handleExportFDX` | required + owner (Final Draft XML) |
+| GET | `/scripts/{id}/export/html` | `handleExportHTML` | required + owner (self-contained HTML) |
 | GET | `/scripts/export-all` | `handleExportAll` | required (zip of all scripts) |
+| GET | `/scripts/export-account` | `handleExportAccount` | required (full JSON export: profile + scripts + versions) |
 | POST | `/scripts/{id}/share` | `handleShareCreate` | required + owner + CSRF |
 | POST | `/scripts/{id}/share/revoke` | `handleShareRevoke` | required + owner + CSRF |
 | GET | `/scripts/{id}/history` | `handleHistory` | required + owner (version list) |
 | POST | `/scripts/{id}/restore/{version}` | `handleRestore` | required + owner + CSRF |
-| GET | `/share/{token}` | `handleSharePage` | public (token is the capability) |
-| GET | `/share/{token}/download` | `handleShareDownload` | public (token is the capability) |
+| GET | `/share/{token}` | `limitShare(handleSharePage)` | public (token is the capability, per-IP limited) |
+| GET | `/share/{token}/download` | `limitShare(handleShareDownload)` | public (token is the capability, per-IP limited) |
 
 "required + owner" means: no session → 302 to `/`; session but not the
 script's owner → 404.
@@ -122,10 +124,10 @@ script's owner → 404.
 |------|------|
 | `main.go` | Routes, handlers, session signing, templates (workspace, list, login, legal, share), slog logging |
 | `db.go` | `Store` — SQLite schema and all persistence (users, scripts, oauth_state, script_versions) |
-| `format.go` | `formatForTxt` — lossless screenplay layout for .txt export |
+| `format.go` | `formatForTxt` — lossless .txt layout; `formatForHTML` — self-contained HTML export |
 | `pdf.go` | Dependency-free Courier-12pt PDF writer + title page for `.pdf` export |
 | `fdx.go` | Final Draft XML exporter (`formatForFDX`) |
-| `ratelimit.go` | Per-user fixed-window limiter for the save endpoint |
+| `ratelimit.go` | Per-user save limiter + per-IP share limiter (`clientIP`/`ipKey`/`limitShare`) |
 | `e2e_test.go` | The enforcement arm: lifecycle, ownership, losslessness, OAuth, CSRF, rate limit, health, legal, share, history, FDX, PDF title |
 | `Dockerfile` | Static alpine image, copies all `*.go`, builds `scriptwriting-app` |
 | `Makefile` | `make dev/test/vet/backup/docker` |
@@ -208,6 +210,17 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
     templates use CSS custom properties; a pre-paint script applies
     `localStorage['sw:theme']` (auto/dark/light) and `:root:not(.light)`
     keeps OS dark as the default.
+8e. **Security headers on every response.** `X-Content-Type-Options:
+    nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and
+    a CSP scoped to `'self'` plus inline styles/scripts and the AdSense
+    origins. `newMux` returns `http.Handler` (the headers wrap the mux).
+8f. **Public endpoints are rate-limited by IP.** `/share/*` has no session,
+    so the limiter keys on the client IP (honoring `X-Forwarded-For` from
+    the trusted proxy) at 60/min.
+8g. **Account export is the lock-in escape hatch.**
+    `/scripts/export-account` dumps profile + all scripts + version history
+    as one JSON attachment — the same promise as Vow #9, at the whole-
+    account level.
 9. **Ads behind an env flag.** `ADSENSE_CLIENT` set → real AdSense auto-ad
    tags in every slot; unset → the "your ad here" placeholder. The user
    supplies real ad unit ids.
@@ -224,6 +237,8 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
   the current model.
 - PDF export maps non-Latin-1 characters to `?` (Courier base-14 can't
   encode them; the .txt export is the canonical copy).
+- The share and save rate limiters are in-memory, so they are per-instance;
+  a multi-replica deploy would need a shared limiter (Phase 3 item).
 - This project is now its own git repository (the surrounding Desktop
   folder ignores it); the remote has not been added/pushed — that needs the
   user's GitHub account.

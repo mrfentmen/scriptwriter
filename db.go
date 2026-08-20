@@ -36,6 +36,15 @@ type Script struct {
 	UpdatedAt  time.Time
 }
 
+// User is a row from the users table.
+type User struct {
+	ID        int64
+	GoogleSub string
+	Email     string
+	Name      string
+	CreatedAt string
+}
+
 // ScriptUpdate is the set of editable fields on a script.
 type ScriptUpdate struct {
 	Title    string
@@ -182,6 +191,22 @@ func (s *Store) UpsertUser(googleSub, email, name string) (int64, error) {
 		return 0, fmt.Errorf("select user id: %w", err)
 	}
 	return id, nil
+}
+
+// GetUser returns a user's profile row, or nil when the id is unknown.
+func (s *Store) GetUser(userID int64) (*User, error) {
+	var u User
+	err := s.db.QueryRow(
+		`SELECT id, google_sub, email, name, created_at FROM users WHERE id = ?`,
+		userID,
+	).Scan(&u.ID, &u.GoogleSub, &u.Email, &u.Name, &u.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get user: %w", err)
+	}
+	return &u, nil
 }
 
 // CreateScript makes a new empty script for the user and returns its id.

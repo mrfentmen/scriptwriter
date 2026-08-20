@@ -478,6 +478,55 @@ non-owners; FDX is valid `FinalDraft` XML with content; PDF starts with
 
 ---
 
+## Task 16 — Reading, exporting, and hardening extras [DONE]
+
+**Purpose.** Finish the writer's workflow: read the script anywhere (HTML),
+understand it at a glance (scene/character index, sort), and never be locked
+in (full account export) — while hardening the public surface (share rate
+limit, security headers) and proving the backup story with a test.
+
+**Scope.**
+- **HTML export.** `formatForHTML` renders a self-contained, print-friendly
+  page (`/scripts/{id}/export/html`) with the same element classification
+  as the .txt/PDF/FDX exports — headings/transitions/cues uppercased,
+  dialogue indented — plus a workspace button. Every line preserved.
+- **Script stats.** Workspace "Stats" button opens a panel with a scene
+  index (heading + per-scene word count) and a character index (cue
+  counts), computed client-side from the raw text with the same heuristics
+  as `normalizeImport`. Zero network calls.
+- **List sorting.** My Scripts gains a client-side sort control: recently
+  updated (default), title A–Z, oldest first. Rows carry
+  `data-title`/`data-updated` attributes.
+- **Account data export.** `/scripts/export-account` returns the user's
+  whole history as JSON — profile (name/email), every script with all
+  metadata, and each script's version history — served as an attachment.
+  Nothing is ever locked in.
+- **Share rate limiting.** The public `/share/{token}` and
+  `/share/{token}/download` routes are wrapped in a per-IP fixed-window
+  limiter (60/min, `limitShare` + `ipKey` honoring `X-Forwarded-For`),
+  because those routes have no session to limit by.
+- **Security headers.** Every response gets `X-Content-Type-Options:
+  nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a
+  CSP that permits inline styles/scripts (the templates need them) and the
+  AdSense origins when ads are enabled.
+- **Backup test.** `TestBackupScript` seeds a temp DB, runs
+  `scripts/backup.sh`, and asserts the snapshot exists, passes integrity,
+  and reads back the script via a fresh store connection. Skips gracefully
+  when the `sqlite3` CLI is absent.
+- **History snippets.** The version list JSON now includes a whitespace-
+  normalized 140-char snippet per version, shown in the history panel so a
+  writer can tell versions apart before restoring.
+
+**Acceptance criteria.** `TestHTMLExportAndAccountExport` (HTML export
+renders element classes + content, owner-gated 404; account export is valid
+JSON with scripts + versions), `TestSecurityHeaders` (all four headers set
+on every response), `TestShareRateLimiter` (burst past limit → rejected;
+different IP unaffected), `TestBackupScript` (backup written, restorable),
+and the workspace/list live smoke (stats button, sort control, export
+buttons present). All green in CI.
+
+---
+
 ## Definition of done for the whole effort
 
 Every [PENDING] task above is checked off, `go test ./...` is green in CI,

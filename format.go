@@ -154,3 +154,118 @@ func formatForTxt(raw string) string {
 	}
 	return strings.Join(out, "\n") + "\n"
 }
+
+// htmlEscape escapes text for safe embedding in HTML output.
+func htmlEscape(s string) string {
+	r := strings.NewReplacer(
+		"&", "&amp;",
+		"<", "&lt;",
+		">", "&gt;",
+		`"`, "&quot;",
+		"'", "&#39;",
+	)
+	return r.Replace(s)
+}
+
+// classifyLine returns the screenplay element kind for one trimmed line
+// given the next non-empty line, using the same heuristics as formatForTxt.
+// Returns "heading", "transition", "cue", "paren", "dialogue", or "action".
+func classifyLine(trimmed, next string) string {
+	switch {
+	case sceneHeadingRe.MatchString(trimmed):
+		return "heading"
+	case transitionRe.MatchString(trimmed):
+		return "transition"
+	case parenRe.MatchString(trimmed):
+		return "paren"
+	case looksLikeCharacterCue(trimmed, next):
+		return "cue"
+	default:
+		return "action"
+	}
+}
+
+// formatForHTML renders a script as a self-contained, print-friendly HTML
+// page with the same layout as the .txt export: scene headings and
+// transitions uppercase, character cues and dialogue indented. It is a view
+// over the raw text — every line appears, nothing is dropped.
+func formatForHTML(script *Script) string {
+	title := strings.TrimSpace(script.Title)
+	if title == "" {
+		title = "Untitled Script"
+	}
+	byline := strings.TrimSpace(script.Byline)
+	contact := strings.TrimSpace(script.Contact)
+
+	var b strings.Builder
+	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n")
+	b.WriteString("\t<meta charset=\"UTF-8\">\n")
+	b.WriteString("\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n")
+	b.WriteString("\t<title>" + htmlEscape(title) + "</title>\n")
+	b.WriteString("\t<style>\n")
+	b.WriteString("\t\tbody {font-family: Courier, monospace; margin: 0; padding: 2rem; background: #fff; color: #000; line-height: 1.4;}\n")
+	b.WriteString("\t\t.screenplay {max-width: 720px; margin: 0 auto;}\n")
+	b.WriteString("\t\t.title {text-align: center; text-transform: uppercase; font-weight: bold; font-size: 1.3rem; margin-bottom: 0.25rem;}\n")
+	b.WriteString("\t\t.byline, .contact {text-align: center; margin: 0.1rem 0;}\n")
+	b.WriteString("\t\t.heading {text-transform: uppercase; font-weight: bold; margin: 1.2rem 0 0.5rem;}\n")
+	b.WriteString("\t\t.transition {text-transform: uppercase; text-align: right; font-weight: bold; margin: 1rem 0;}\n")
+	b.WriteString("\t\t.cue {text-transform: uppercase; text-align: center; font-weight: bold; margin: 1rem 0 0.1rem;}\n")
+	b.WriteString("\t\t.dialogue {margin: 0.1rem 3.5rem;}\n")
+	b.WriteString("\t\t.paren {margin: 0.1rem 3rem; font-style: italic;}\n")
+	b.WriteString("\t\t.action {margin: 0.4rem 0;}\n")
+	b.WriteString("\t\t.pagebreak {page-break-before: always;}\n")
+	b.WriteString("\t\t@media print {body {padding: 0;}}\n")
+	b.WriteString("\t</style>\n</head>\n<body>\n")
+	b.WriteString("\t<div class=\"screenplay\">\n")
+	b.WriteString("\t\t<div class=\"title\">" + htmlEscape(title) + "</div>\n")
+	if byline != "" {
+		b.WriteString("\t\t<div class=\"byline\">" + htmlEscape(byline) + "</div>\n")
+	}
+	if contact != "" {
+		b.WriteString("\t\t<div class=\"contact\">" + htmlEscape(contact) + "</div>\n")
+	}
+	b.WriteString("\t\t<div class=\"content\">\n")
+
+	lines := strings.Split(script.Content, "\n")
+	inSpeech := false
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" {
+			inSpeech = false
+			continue
+		}
+		next := ""
+		for j := i + 1; j < len(lines); j++ {
+			if n := strings.TrimSpace(lines[j]); n != "" {
+				next = n
+				break
+			}
+		}
+		kind := classifyLine(trimmed, next)
+		if kind == "cue" {
+			inSpeech = true
+		} else if kind == "heading" || kind == "transition" {
+			inSpeech = false
+		} else if inSpeech && kind == "action" {
+			// After a cue, non-parenthetical text is dialogue.
+			kind = "dialogue"
+		}
+		switch kind {
+		case "heading":
+			b.WriteString("\t\t\t<p class=\"heading\">" + htmlEscape(strings.ToUpper(trimmed)) + "</p>\n")
+		case "transition":
+			b.WriteString("\t\t\t<p class=\"transition\">" + htmlEscape(strings.ToUpper(trimmed)) + "</p>\n")
+		case "cue":
+			b.WriteString("\t\t\t<p class=\"cue\">" + htmlEscape(strings.ToUpper(trimmed)) + "</p>\n")
+		case "paren":
+			b.WriteString("\t\t\t<p class=\"paren\">" + htmlEscape(trimmed) + "</p>\n")
+		case "dialogue":
+			b.WriteString("\t\t\t<p class=\"dialogue\">" + htmlEscape(trimmed) + "</p>\n")
+		default:
+			b.WriteString("\t\t\t<p class=\"action\">" + htmlEscape(trimmed) + "</p>\n")
+		}
+	}
+
+	b.WriteString("\t\t</div>\n\t</div>\n</body>\n</html>\n")
+	return b.String()
+}

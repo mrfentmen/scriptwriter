@@ -1,7 +1,10 @@
 package main
 
 import (
+	"hash/fnv"
+	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -63,12 +66,54 @@ func (rl *rateLimiter) allow(key int64) bool {
 // a human typist and even a fast auto-save loop sit far below this.
 var saveRateLimiter = newRateLimiter(120, time.Minute)
 
+// shareRateLimiter protects the public, unauthenticated share endpoints from
+// being hammered. It keys on the client IP, not a user id — there is no
+// session on those routes.
+var shareRateLimiter = newRateLimiter(60, time.Minute)
+
 // rateLimited wraps a POST handler with the save limiter, returning 429 when
 // the user exceeds the window.
 func rateLimited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s := getSession(r)
 		if s != nil && s.UserID > 0 && !saveRateLimiter.allow(s.UserID) {
+			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// clientIP extracts a stable-ish key for the remote client. It honors the
+// X-Forwarded-For header only from the immediate peer (the proxy we trust),
+// and otherwise falls back to RemoteAddr.
+func clientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		if i := strings.IndexByte(xff, ','); i >= 0 {
+			xff = xff[:i]
+		}
+		return strings.TrimSpace(xff)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// ipKey hashes a client IP into the limiter's int64 key space.
+func ipKey(r *http.Request) int64 {
+	h := fnv.New64a()
+	h.Write([]byte(clientIP(r)))
+	return int64(h.Sum64())
+}
+
+// limitShare wraps the public /share endpoints: 429 when an IP exceeds the
+// window. Deliberately per-IP and in-memory, matching the save limiter's
+// single-instance design.
+func limitShare(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !shareRateLimiter.allow(ipKey(r)) {
 			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
 			return
 		}

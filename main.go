@@ -217,6 +217,8 @@ var workspaceHTML = `<!doctype html>
 		<a href="/scripts/{{.Script.ID}}/download/pdf" class="btn">Export PDF</a>
 		<a href="/scripts/{{.Script.ID}}/export/fountain" class="btn">Export Fountain</a>
 		<a href="/scripts/{{.Script.ID}}/export/fdx" class="btn">Export FDX</a>
+		<a href="/scripts/{{.Script.ID}}/export/html" class="btn">Export HTML</a>
+		<button type="button" class="btn" id="stats-btn">Stats</button>
 	</div>
 	<div class="meta-row">
 		<input type="text" id="script-byline" class="meta-input" value="{{.Script.Byline}}" placeholder="Byline (written by…)">
@@ -263,6 +265,7 @@ var workspaceHTML = `<!doctype html>
 			var shareUrl = document.getElementById('share-url');
 			var themeBtn = document.getElementById('theme-btn');
 			var historyBtn = document.getElementById('history-btn');
+			var statsBtn = document.getElementById('stats-btn');
 
 			// --- local cache (hybrid storage: browser-first, server sync) ---
 			function loadLocal() {
@@ -495,6 +498,61 @@ var workspaceHTML = `<!doctype html>
 				sharePanel.style.display = 'none';
 			});
 
+			// --- script stats: scene + character index, per-scene word counts ---
+			function buildStats(text) {
+				var lines = text.split('\n');
+				var scenes = [];
+				var chars = {};
+				var currentScene = null;
+				for (var i = 0; i < lines.length; i++) {
+					var t = lines[i].trim();
+					if (!t) { continue; }
+					var next = '';
+					for (var j = i + 1; j < lines.length; j++) {
+						if (lines[j].trim()) { next = lines[j].trim(); break; }
+					}
+					if (headingRe.test(t)) {
+						currentScene = { heading: t.toUpperCase(), words: 0 };
+						scenes.push(currentScene);
+						continue;
+					}
+					if (transitionRe.test(t)) { continue; }
+					if (currentScene) {
+						currentScene.words += t.split(/\s+/).length;
+					}
+					if (looksLikeCue(t, next)) {
+						chars[t.toUpperCase()] = (chars[t.toUpperCase()] || 0) + 1;
+					}
+				}
+				var charList = Object.keys(chars).sort();
+				return { scenes: scenes, chars: charList, cueCounts: chars };
+			}
+			statsBtn.addEventListener('click', function () {
+				var s = buildStats(editor.value);
+				var html = '';
+				html += '<h3>Script Stats</h3>';
+				html += '<p>' + s.scenes.length + ' scenes &middot; ' + s.chars.length + ' characters</p>';
+				if (s.scenes.length) {
+					html += '<h4>Scenes</h4><ul>' + s.scenes.map(function (sc) {
+						return '<li>' + escHtml(sc.heading) + ' <em>(' + sc.words + ' words)</em></li>';
+					}).join('') + '</ul>';
+				}
+				if (s.chars.length) {
+					html += '<h4>Characters</h4><ul>' + s.chars.map(function (c) {
+						return '<li>' + escHtml(c) + ' <em>(' + s.cueCounts[c] + ' cues)</em></li>';
+					}).join('') + '</ul>';
+				}
+				if (!s.scenes.length && !s.chars.length) {
+					html += '<p>No scenes or characters detected yet. Write a scene heading like INT. HOUSE - DAY.</p>';
+				}
+				var panel = document.createElement('div');
+				panel.className = 'offline-panel';
+				panel.innerHTML = '<div class="box">' + html +
+					'<p><button type="button" class="btn" id="stats-close">Close</button></p></div>';
+				document.body.appendChild(panel);
+				panel.querySelector('#stats-close').addEventListener('click', function () { panel.remove(); });
+			});
+
 			// --- autosave history (restore any saved version) ---
 			historyBtn.addEventListener('click', function () {
 				fetch('/scripts/' + scriptId + '/history').then(function (r) { return r.json(); }).then(function (versions) {
@@ -503,7 +561,9 @@ var workspaceHTML = `<!doctype html>
 					var items = versions.length
 						? '<ul>' + versions.map(function (v) {
 							return '<li><a href="#" data-version="' + v.id + '">' + escHtml(v.createdAt) + '</a> — ' +
-								escHtml(String(v.words)) + ' words</li>';
+								escHtml(String(v.words)) + ' words' +
+								(v.snippet ? '<br><span style="color:var(--muted)">' + escHtml(v.snippet) + '</span>' : '') +
+								'</li>';
 						}).join('') + '</ul>'
 						: '<p>No saved versions yet. Versions are captured each time you pause typing.</p>';
 					panel.innerHTML = '<div class="box"><h3>Version History</h3>' + items +
@@ -745,6 +805,15 @@ var scriptsListHTML = `<!doctype html>
 	<div class="list-actions">
 		<a href="/scripts/new" class="btn btn-primary" id="new-script-link">+ New Script</a>
 		{{if .Scripts}}<a href="/scripts/export-all" class="btn">Export all (.zip)</a>{{end}}
+		<a href="/scripts/export-account" class="btn">Export my data (.json)</a>
+		{{if .Scripts}}
+		<label class="sort-label" for="sort-select">Sort:</label>
+		<select id="sort-select" class="search-input" style="width:auto;margin-bottom:0;padding:0.35rem 0.6rem;">
+			<option value="updated-desc">Recently updated</option>
+			<option value="title-asc">Title A–Z</option>
+			<option value="updated-asc">Oldest first</option>
+		</select>
+		{{end}}
 	</div>
 	{{if .Scripts}}
 	<input type="search" id="search-input" class="search-input" placeholder="Search by title or logline…">
@@ -752,7 +821,7 @@ var scriptsListHTML = `<!doctype html>
 		<thead><tr><th>Title</th><th>Updated</th><th>Actions</th></tr></thead>
 		<tbody>
 		{{range .Scripts}}
-			<tr>
+			<tr data-title="{{.Title}}" data-updated="{{.UpdatedAt.Unix}}" data-id="{{.ID}}">
 				<td><a href="/scripts/{{.ID}}">{{.Title}}</a>{{if .Logline}}<span class="logline">{{.Logline}}</span>{{end}}</td>
 				<td>{{.UpdatedAt.Format "Jan 02, 2006 15:04"}}</td>
 				<td>
@@ -811,6 +880,22 @@ var scriptsListHTML = `<!doctype html>
 				document.querySelectorAll('#scripts-table tbody tr').forEach(function (tr) {
 					tr.style.display = tr.textContent.toLowerCase().indexOf(q) >= 0 ? '' : 'none';
 				});
+			});
+		}
+		// Client-side sort: recently updated (default), title A–Z, oldest first.
+		var sortSelect = document.getElementById('sort-select');
+		if (sortSelect) {
+			sortSelect.addEventListener('change', function () {
+				var tbody = document.querySelector('#scripts-table tbody');
+				if (!tbody) return;
+				var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr'));
+				var mode = this.value;
+				rows.sort(function (a, b) {
+					if (mode === 'title-asc') return a.getAttribute('data-title').localeCompare(b.getAttribute('data-title'));
+					var au = Number(a.getAttribute('data-updated')), bu = Number(b.getAttribute('data-updated'));
+					return mode === 'updated-asc' ? au - bu : bu - au;
+				});
+				rows.forEach(function (tr) { tbody.appendChild(tr); });
 			});
 		}
 	</script>
@@ -1454,6 +1539,119 @@ func handleExportFDX(w http.ResponseWriter, r *http.Request) {
 	w.Write(fdx)
 }
 
+// handleExportHTML serves a self-contained, print-friendly HTML page of the
+// script — the same layout as the .txt export, but styled for reading on
+// screen or printing to PDF from the browser.
+func handleExportHTML(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	script, err := store.GetScript(s.UserID, id)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load script: "+err.Error())
+		return
+	}
+	if script == nil {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+
+	html := formatForHTML(script)
+	filename := slugify(script.Title) + ".html"
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(html)))
+	io.WriteString(w, html)
+}
+
+// handleExportAccount returns the user's entire data as JSON — profile plus
+// every script and its version history — so nothing is ever locked in.
+// This is the "take everything with you" button.
+func handleExportAccount(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	user, err := store.GetUser(s.UserID)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load account: "+err.Error())
+		return
+	}
+	scripts, err := store.ListScripts(s.UserID)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load scripts: "+err.Error())
+		return
+	}
+
+	type versionJSON struct {
+		ID        int64  `json:"id"`
+		CreatedAt string `json:"createdAt"`
+		Title     string `json:"title"`
+		Content   string `json:"content"`
+	}
+	type scriptJSON struct {
+		ID        int64         `json:"id"`
+		Title     string        `json:"title"`
+		Logline   string        `json:"logline"`
+		Byline    string        `json:"byline"`
+		Contact   string        `json:"contact"`
+		WordGoal  int64         `json:"wordGoal"`
+		Content   string        `json:"content"`
+		CreatedAt string        `json:"createdAt"`
+		UpdatedAt string        `json:"updatedAt"`
+		Versions  []versionJSON `json:"versions"`
+	}
+	out := struct {
+		ExportedAt string       `json:"exportedAt"`
+		User       struct {
+			Name  string `json:"name"`
+			Email string `json:"email"`
+		} `json:"user"`
+		Scripts []scriptJSON `json:"scripts"`
+	}{}
+	out.ExportedAt = time.Now().UTC().Format(time.RFC3339)
+	if user != nil {
+		out.User.Name = user.Name
+		out.User.Email = user.Email
+	}
+	out.Scripts = make([]scriptJSON, 0, len(scripts))
+	for _, sc := range scripts {
+		sj := scriptJSON{
+			ID:        sc.ID,
+			Title:     sc.Title,
+			Logline:   sc.Logline,
+			Byline:    sc.Byline,
+			Contact:   sc.Contact,
+			WordGoal:  sc.WordGoal,
+			Content:   sc.Content,
+			CreatedAt: sc.CreatedAt.Format(time.RFC3339),
+			UpdatedAt: sc.UpdatedAt.Format(time.RFC3339),
+		}
+		versions, err := store.ListVersions(s.UserID, sc.ID)
+		if err == nil {
+			for _, v := range versions {
+				sj.Versions = append(sj.Versions, versionJSON{
+					ID:        v.ID,
+					CreatedAt: v.CreatedAt.Format(time.RFC3339),
+					Title:     v.Title,
+					Content:   v.Content,
+				})
+			}
+		}
+		out.Scripts = append(out.Scripts, sj)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", `attachment; filename="scriptwriter-export.json"`)
+	json.NewEncoder(w).Encode(out)
+}
+
 // shareBaseURL reconstructs the public base URL for share links, honoring a
 // TLS-terminating proxy's X-Forwarded-Proto.
 func shareBaseURL(r *http.Request) string {
@@ -1600,6 +1798,7 @@ func handleHistory(w http.ResponseWriter, r *http.Request) {
 		Title     string `json:"title"`
 		CreatedAt string `json:"createdAt"`
 		Words     int    `json:"words"`
+		Snippet   string `json:"snippet"`
 	}
 	out := make([]vJSON, 0, len(versions))
 	for _, v := range versions {
@@ -1608,6 +1807,7 @@ func handleHistory(w http.ResponseWriter, r *http.Request) {
 			Title:     v.Title,
 			CreatedAt: v.CreatedAt.Format("Jan 02, 2006 15:04"),
 			Words:     wordCount(v.Content),
+			Snippet:   snippetOf(v.Content, 140),
 		})
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1677,6 +1877,21 @@ func handleRestore(w http.ResponseWriter, r *http.Request) {
 // wordCount counts whitespace-separated words, mirroring the client count.
 func wordCount(text string) int {
 	return len(strings.Fields(text))
+}
+
+// snippetOf returns the first non-empty run of a text, whitespace-normalized
+// to a single line, capped at max runes. Empty text yields "".
+func snippetOf(text string, max int) string {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return ""
+	}
+	s := strings.Join(fields, " ")
+	runes := []rune(s)
+	if len(runes) > max {
+		s = string(runes[:max]) + "…"
+	}
+	return s
 }
 
 func handleExportFountain(w http.ResponseWriter, r *http.Request) {
@@ -1899,6 +2114,26 @@ func (sr *statusRecorder) WriteHeader(code int) {
 	sr.ResponseWriter.WriteHeader(code)
 }
 
+// withSecurityHeaders sets a consistent set of hardening headers on every
+// response. The CSP allows inline styles/scripts (the templates use them)
+// and Google AdSense's script + iframe origins when ads are enabled.
+func withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-XSS-Protection", "0") // modern browsers ignore this; kept for old proxies
+		w.Header().Set("Content-Security-Policy",
+			"default-src 'self'; "+
+				"script-src 'unsafe-inline' https://pagead2.googlesyndication.com; "+
+				"style-src 'unsafe-inline'; "+
+				"img-src 'self' data: https:; "+
+				"frame-src https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com; "+
+				"connect-src 'self'")
+		next.ServeHTTP(w, r)
+	})
+}
+
 // withLogging emits one structured log line per request.
 func withLogging(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1915,9 +2150,10 @@ func withLogging(logger *slog.Logger, next http.Handler) http.Handler {
 	})
 }
 
-// newMux builds the route table. Go 1.22+ pattern routing gives us path
-// parameters and method matching for free.
-func newMux() *http.ServeMux {
+// newMux builds the route table wrapped in the security headers middleware.
+// Go 1.22+ pattern routing gives us path parameters and method matching for
+// free.
+func newMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", handleHome)
 	mux.HandleFunc("GET /healthz", handleHealth)
@@ -1936,14 +2172,16 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /scripts/{id}/download/pdf", handleDownloadPDF)
 	mux.HandleFunc("GET /scripts/{id}/export/fountain", handleExportFountain)
 	mux.HandleFunc("GET /scripts/{id}/export/fdx", handleExportFDX)
+	mux.HandleFunc("GET /scripts/{id}/export/html", handleExportHTML)
 	mux.HandleFunc("GET /scripts/export-all", handleExportAll)
+	mux.HandleFunc("GET /scripts/export-account", handleExportAccount)
 	mux.HandleFunc("POST /scripts/{id}/share", handleShareCreate)
 	mux.HandleFunc("POST /scripts/{id}/share/revoke", handleShareRevoke)
 	mux.HandleFunc("GET /scripts/{id}/history", handleHistory)
 	mux.HandleFunc("POST /scripts/{id}/restore/{version}", handleRestore)
-	mux.HandleFunc("GET /share/{token}", handleSharePage)
-	mux.HandleFunc("GET /share/{token}/download", handleShareDownload)
-	return mux
+	mux.HandleFunc("GET /share/{token}", limitShare(handleSharePage))
+	mux.HandleFunc("GET /share/{token}/download", limitShare(handleShareDownload))
+	return withSecurityHeaders(mux)
 }
 
 func main() {

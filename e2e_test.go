@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -766,5 +767,158 @@ func TestSlugify(t *testing.T) {
 		if got := slugify(in); got != want {
 			t.Errorf("slugify(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestHTMLExportAndAccountExport(t *testing.T) {
+	userID := mustCreateUser(t, "sub-html", "html@example.com", "HTML User")
+	cookie, csrf := authCookieWithCSRF(userID, "HTML User")
+
+	id := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, id, "HTML Flick", "", "INT. ROOM - DAY\nJOHN\nHello world.")
+
+	// HTML export renders a styled page with the content
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/export/html", id), nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("html export: expected 200, got %d", rec.Code)
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename="html-flick.html"`) {
+		t.Errorf("html filename wrong: %q", cd)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"<!doctype html>", "INT. ROOM - DAY", "JOHN", "Hello world.", `class="heading"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("html export missing %q", want)
+		}
+	}
+	if !strings.Contains(body, `class="cue"`) || !strings.Contains(body, `class="dialogue"`) {
+		t.Errorf("html export missing element classes")
+	}
+
+	// HTML export is owner-gated
+	evil := mustCreateUser(t, "sub-html-evil", "htmlevil@example.com", "Evil")
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/export/html", id), nil)
+	req.AddCookie(authCookie(evil, "Evil"))
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("html export for other user: expected 404, got %d", rec.Code)
+	}
+
+	// Account export JSON carries profile + scripts + versions
+	req = httptest.NewRequest(http.MethodGet, "/scripts/export-account", nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("account export: expected 200, got %d", rec.Code)
+	}
+	var export struct {
+		User    json.RawMessage `json:"user"`
+		Scripts []struct {
+			Title    string          `json:"title"`
+			Content  string          `json:"content"`
+			Versions json.RawMessage `json:"versions"`
+		} `json:"scripts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &export); err != nil {
+		t.Fatalf("account export not valid JSON: %v", err)
+	}
+	if len(export.Scripts) != 1 || export.Scripts[0].Title != "HTML Flick" || !strings.Contains(export.Scripts[0].Content, "Hello world.") {
+		t.Errorf("account export scripts wrong: %+v", export.Scripts)
+	}
+	if len(export.Scripts[0].Versions) == 0 {
+		t.Errorf("account export missing version history")
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("missing X-Content-Type-Options")
+	}
+	if rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Errorf("missing X-Frame-Options")
+	}
+	if rec.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("missing Referrer-Policy")
+	}
+	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "default-src 'self'") {
+		t.Errorf("missing CSP")
+	}
+}
+
+func TestShareRateLimiter(t *testing.T) {
+	// The share limiter keys on IP; a burst past the limit gets 429.
+	rl := newRateLimiter(3, time.Minute)
+	req := httptest.NewRequest(http.MethodGet, "/share/x", nil)
+	req.RemoteAddr = "203.0.113.7:1234"
+	for i := 0; i < 3; i++ {
+		if !rl.allow(ipKey(req)) {
+			t.Fatalf("request %d should be allowed", i)
+		}
+	}
+	if rl.allow(ipKey(req)) {
+		t.Error("4th request should be limited")
+	}
+	// Different IP is unaffected
+	req2 := httptest.NewRequest(http.MethodGet, "/share/x", nil)
+	req2.RemoteAddr = "203.0.113.8:1234"
+	if !rl.allow(ipKey(req2)) {
+		t.Error("different IP should be allowed")
+	}
+}
+
+func TestBackupScript(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 CLI not installed; skipping backup script test")
+	}
+	dir := t.TempDir()
+	db := filepath.Join(dir, "src.db")
+	dst := filepath.Join(dir, "backups")
+
+	// Seed a database with a script through the real store.
+	st, err := openStore(db)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	uid, err := st.UpsertUser("sub-bk", "bk@example.com", "BK")
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if _, err := st.CreateScript(uid, "Backup Me"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	st.Close()
+
+	script := filepath.Join("scripts", "backup.sh")
+	cmd := exec.Command("bash", script, db, dst, "5")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("backup.sh failed: %v\n%s", err, out)
+	}
+
+	entries, err := filepath.Glob(filepath.Join(dst, "scriptwriter-*.db"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected 1 backup file, got %v (err %v)", entries, err)
+	}
+	if !strings.Contains(string(out), "backup written") {
+		t.Errorf("backup output missing confirmation: %s", out)
+	}
+
+	// The backup must be a readable SQLite file with the script intact.
+	st2, err := openStore(entries[0])
+	if err != nil {
+		t.Fatalf("backup is not a valid store: %v", err)
+	}
+	defer st2.Close()
+	scripts, err := st2.ListScripts(uid)
+	if err != nil || len(scripts) != 1 || scripts[0].Title != "Backup Me" {
+		t.Errorf("backup content wrong: %d scripts (err %v)", len(scripts), err)
 	}
 }

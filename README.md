@@ -8,7 +8,8 @@ one-click .txt export that is your durable, portable copy.
 - **Stack:** Go 1.25 single static binary, pure-Go SQLite (`modernc.org/sqlite`), no framework, no frontend build step.
 - **Auth:** Google OAuth. No password storage, no email verification flows to run.
 - **Storage:** Hybrid. Every keystroke is cached in the browser (`localStorage`) so editing works offline; a debounced save syncs to the server database when online. Server SQLite is free — a file on your host's disk.
-- **Export:** `.txt` (auto-formatted screenplay layout, lossless — no line is ever dropped), raw `.fountain`, **PDF** (Courier 12pt, 1" margins, dependency-free), and **Export all** (every script as a formatted .txt in one `.zip`).
+- **Export:** `.txt` (auto-formatted screenplay layout, lossless — no line is ever dropped), raw `.fountain`, **PDF** (Courier 12pt, 1" margins, dependency-free, with a title page), **FDX** (Final Draft XML), **HTML** (self-contained, print-friendly), **Export all** (every script as a formatted .txt in one `.zip`), and a full **account export** (`export-account`) that dumps your profile + scripts + version history as JSON — nothing is ever locked in.
+- **Writer tools:** share read-only links (revocable), autosave version history with restore, a scene/character index (Stats), word-goal progress, keyboard shortcuts (Tab indent, Cmd/Ctrl+B/I bold/italic), client-side list sorting, and a manual dark-mode toggle on top of `prefers-color-scheme`.
 
 ## Quick start
 
@@ -175,10 +176,13 @@ own repository (see "Make it its own repo" below).
   uppercase; every line is kept, but case changes are applied on import.
 - PDF export uses the base-14 Courier font (no embedding); non-Latin-1
   characters render as `?`. The .txt export is the canonical copy.
-- Dark mode follows the OS setting (`prefers-color-scheme`); there is no
-  manual toggle yet.
+- Dark mode follows the OS setting by default, with a manual auto → dark →
+  light toggle (🌓 on the workspace, Theme on the list; persisted in
+  `localStorage['sw:theme']`).
 - Ad slots show a "your ad here — contact ae2000@gmail.com" placeholder until
   `ADSENSE_CLIENT` is set.
+- The save and share rate limiters are per-instance (in-memory); a
+  multi-replica deploy would need a shared limiter.
 
 ## Git
 
