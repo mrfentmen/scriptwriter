@@ -31,9 +31,10 @@ amendment, not a routine change.
 
 Four tables. That is the entire schema, by design.
 
-- `users(id, google_sub UNIQUE, email, name, created_at)` — one row per
-  Google account. `google_sub` is the stable identity; email and name are
-  refreshed on every login.
+- `users(id, google_sub UNIQUE, email, name, sess_version, created_at)` —
+  one row per Google account. `google_sub` is the stable identity; email and
+  name are refreshed on every login. `sess_version` increments on "log out
+  everywhere" so every older session cookie is rejected at once.
 - `scripts(id, user_id FK, title, logline, byline, contact, word_goal,
   share_token, deleted_at, content, created_at, updated_at)` — one row per
   screenplay. `content` is the raw text, always, unformatted. `deleted_at`
@@ -127,8 +128,12 @@ routing. The canonical table:
 | GET    | `/scripts/trash`                 | `handleTrashList`       |
 | POST   | `/scripts/{id}/restore`          | `handleRestoreFromTrash`|
 | POST   | `/scripts/{id}/purge`            | `handlePurgeScript`     |
+| POST   | `/scripts/bulk-delete`           | `handleBulkDelete`      |
+| POST   | `/scripts/trash/empty`           | `handleEmptyTrash`      |
+| POST   | `/account/logout-everywhere`     | `handleLogoutEverywhere`|
 | GET    | `/share/{token}`                 | `limitShare(handleSharePage)` |
 | GET    | `/share/{token}/download`        | `limitShare(handleShareDownload)` |
+| GET    | `/share/{token}/download/pdf`    | `limitShare(handleSharePDF)` |
 | GET    | `/favicon.svg`, `/robots.txt`    | `handleFavicon` / `handleRobots` |
 
 Rules:

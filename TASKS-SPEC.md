@@ -662,6 +662,53 @@ passes against a live server (14 checks). All verified live.
 
 ---
 
+## Task 20 — Session control, trash ergonomics, and writing focus [DONE]
+
+**Purpose.** Give writers control over their session and their dead scripts,
+and make long writing sessions distraction-free.
+
+**Scope.**
+- **Session versioning.** `users.sess_version` column; every session cookie
+  carries the version it was minted at; `requireUser` rejects cookies whose
+  version is older than the user's current one (treated as logged out).
+  `/account` gains a **Log out everywhere** button that bumps the version,
+  instantly invalidating every other device's session.
+- **Share-page PDF.** `GET /share/{token}/download/pdf` serves the same
+  PDF the owner can download — no login needed (the token is the
+  capability); the share page offers both .txt and PDF.
+- **Empty trash.** `POST /scripts/trash/empty` permanently purges every
+  trashed script (owner + CSRF); the trash page gets an "Empty Trash"
+  button with a hard double-confirm.
+- **Bulk delete.** The My Scripts list gains row checkboxes + a select-all;
+  "Delete selected" submits one `POST /scripts/bulk-delete` (comma-
+  separated ids) that soft-deletes the batch and clears each share token.
+- **Graceful shutdown.** `run()` now listens for SIGINT/SIGTERM and calls
+  `server.Shutdown` with a drain timeout, so in-flight saves finish before
+  the process exits (verified live: SIGTERM logs "draining connections").
+- **Focus mode.** A Focus toolbar button toggles `body.focus-mode`, hiding
+  everything but the editor (toolbar, ads, footer, panels) for distraction-
+  free drafting; the button flips to "Exit focus".
+- **Daily word tracking.** The footer shows "today: N words" — the max
+  words seen in any script today, tracked in localStorage per calendar
+  day, alongside the per-script word count and goal bar.
+- **Find-bar keyboard nav.** Enter = next match, Shift+Enter = previous
+  match, in addition to the ↑/↓ buttons.
+- **URL-safe share tokens (regression).** `generateOAuthState` — reused
+  for share tokens — emitted `/` via `base64.StdEncoding`, which split the
+  `/share/{token}` path so a share link could silently fall through to the
+  homepage (a flaky test exposed it). Switched to `base64.RawURLEncoding`;
+  `TestShareTokenIsURLSafe` guards it (200 tokens, none contain `/`, `+`,
+  or `=`).
+
+**Acceptance criteria.** `TestLogoutEverywhere` (old cookie rejected after
+bump, fresh cookie works), `TestBulkDeleteAndEmptyTrash` (batch soft-delete
+→ trash, empty-trash purge), `TestSharePagePDF` (public PDF + share-page
+link), `TestWorkspaceBatchHooks` (focus/today/find ids present), and the
+share-token URL-safety guard are green; the suite is stable across repeated
+runs (the pre-existing share flake is gone). SIGTERM drain verified live.
+
+---
+
 ## Definition of done for the whole effort
 
 Every [PENDING] task above is checked off, `go test ./...` is green in CI,

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -38,11 +39,12 @@ type Script struct {
 
 // User is a row from the users table.
 type User struct {
-	ID        int64
-	GoogleSub string
-	Email     string
-	Name      string
-	CreatedAt string
+	ID          int64
+	GoogleSub   string
+	Email       string
+	Name        string
+	SessVersion int64
+	CreatedAt   string
 }
 
 // ScriptUpdate is the set of editable fields on a script.
@@ -95,11 +97,12 @@ func openStore(path string) (*Store, error) {
 	}
 	if _, err := db.Exec(`
 		CREATE TABLE IF NOT EXISTS users (
-			id          INTEGER PRIMARY KEY AUTOINCREMENT,
-			google_sub  TEXT    NOT NULL UNIQUE,
-			email       TEXT    NOT NULL DEFAULT '',
-			name        TEXT    NOT NULL DEFAULT '',
-			created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+			id           INTEGER PRIMARY KEY AUTOINCREMENT,
+			google_sub   TEXT    NOT NULL UNIQUE,
+			email        TEXT    NOT NULL DEFAULT '',
+			name         TEXT    NOT NULL DEFAULT '',
+			sess_version INTEGER NOT NULL DEFAULT 0,
+			created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
 		);
 		CREATE TABLE IF NOT EXISTS scripts (
 			id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -137,12 +140,13 @@ func openStore(path string) (*Store, error) {
 	// have them, and CREATE TABLE IF NOT EXISTS does not add columns. Check
 	// PRAGMA table_info and ALTER TABLE for anything missing.
 	columns := map[string]string{
-		"logline":     `logline TEXT NOT NULL DEFAULT ''`,
-		"byline":      `byline TEXT NOT NULL DEFAULT ''`,
-		"contact":     `contact TEXT NOT NULL DEFAULT ''`,
-		"word_goal":   `word_goal INTEGER NOT NULL DEFAULT 0`,
-		"share_token": `share_token TEXT`,
-		"deleted_at":  `deleted_at TEXT`,
+		"logline":      `logline TEXT NOT NULL DEFAULT ''`,
+		"byline":       `byline TEXT NOT NULL DEFAULT ''`,
+		"contact":      `contact TEXT NOT NULL DEFAULT ''`,
+		"word_goal":    `word_goal INTEGER NOT NULL DEFAULT 0`,
+		"share_token":  `share_token TEXT`,
+		"deleted_at":   `deleted_at TEXT`,
+		"sess_version": `sess_version INTEGER NOT NULL DEFAULT 0`,
 	}
 	have := map[string]bool{}
 	rows, err := db.Query(`PRAGMA table_info(scripts)`)
@@ -204,9 +208,9 @@ func (s *Store) UpsertUser(googleSub, email, name string) (int64, error) {
 func (s *Store) GetUser(userID int64) (*User, error) {
 	var u User
 	err := s.db.QueryRow(
-		`SELECT id, google_sub, email, name, created_at FROM users WHERE id = ?`,
+		`SELECT id, google_sub, email, name, sess_version, created_at FROM users WHERE id = ?`,
 		userID,
-	).Scan(&u.ID, &u.GoogleSub, &u.Email, &u.Name, &u.CreatedAt)
+	).Scan(&u.ID, &u.GoogleSub, &u.Email, &u.Name, &u.SessVersion, &u.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -214,6 +218,19 @@ func (s *Store) GetUser(userID int64) (*User, error) {
 		return nil, fmt.Errorf("get user: %w", err)
 	}
 	return &u, nil
+}
+
+// BumpSessVersion increments the user's session version, invalidating every
+// cookie minted before the bump. This is what "log out everywhere" does.
+func (s *Store) BumpSessVersion(userID int64) error {
+	_, err := s.db.Exec(
+		`UPDATE users SET sess_version = sess_version + 1 WHERE id = ?`,
+		userID,
+	)
+	if err != nil {
+		return fmt.Errorf("bump session version: %w", err)
+	}
+	return nil
 }
 
 // DeleteUser permanently removes the user and, via ON DELETE CASCADE (now
@@ -516,6 +533,29 @@ func (s *Store) DeleteScript(userID, scriptID int64) error {
 	return nil
 }
 
+// DeleteScripts soft-deletes several scripts at once (bulk delete from the
+// list page). Non-owned or already-deleted ids are ignored.
+func (s *Store) DeleteScripts(userID int64, scriptIDs []int64) error {
+	if len(scriptIDs) == 0 {
+		return nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(scriptIDs)), ",")
+	args := make([]any, 0, len(scriptIDs)+1)
+	args = append(args, userID)
+	for _, id := range scriptIDs {
+		args = append(args, id)
+	}
+	_, err := s.db.Exec(
+		`UPDATE scripts SET deleted_at = datetime('now')
+		 WHERE user_id = ? AND id IN (`+placeholders+`) AND deleted_at IS NULL`,
+		args...,
+	)
+	if err != nil {
+		return fmt.Errorf("bulk delete scripts: %w", err)
+	}
+	return nil
+}
+
 // ListTrash returns the user's soft-deleted scripts, newest first.
 func (s *Store) ListTrash(userID int64) ([]Script, error) {
 	rows, err := s.db.Query(
@@ -569,6 +609,18 @@ func (s *Store) PurgeScript(userID, scriptID int64) error {
 		return fmt.Errorf("purge script: %w", err)
 	}
 	return nil
+}
+
+// EmptyTrash permanently deletes every trashed script for the user.
+func (s *Store) EmptyTrash(userID int64) (int64, error) {
+	res, err := s.db.Exec(
+		`DELETE FROM scripts WHERE user_id = ? AND deleted_at IS NOT NULL`,
+		userID,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("empty trash: %w", err)
+	}
+	return res.RowsAffected()
 }
 
 // oauthStateTTL is how long an OAuth login state token stays valid. Google

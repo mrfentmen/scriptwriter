@@ -1248,3 +1248,185 @@ func TestBackupScript(t *testing.T) {
 		t.Errorf("backup content wrong: %d scripts (err %v)", len(scripts), err)
 	}
 }
+
+// TestShareTokenIsURLSafe guards the regression where generateOAuthState
+// (reused for share tokens) could emit '/' via base64.StdEncoding, splitting
+// the /share/{token} path so requests fell through to the homepage.
+func TestShareTokenIsURLSafe(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		tok := generateOAuthState()
+		if tok == "" {
+			t.Fatal("generateOAuthState returned empty")
+		}
+		if strings.ContainsAny(tok, "/+=") {
+			t.Fatalf("token contains URL-hostile chars: %q", tok)
+		}
+	}
+}
+
+// TestLogoutEverywhere verifies session versioning: a pre-bump cookie stops
+// working after "log out everywhere", while a fresh one works.
+func TestLogoutEverywhere(t *testing.T) {
+	userID := mustCreateUser(t, "sub-le", "le@example.com", "LE")
+	cookie, csrf := authCookieWithCSRF(userID, "LE")
+
+	// Session works before the bump.
+	req := httptest.NewRequest(http.MethodGet, "/scripts", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list before bump: expected 200, got %d", rec.Code)
+	}
+
+	// Log out everywhere.
+	req = httptest.NewRequest(http.MethodPost, "/account/logout-everywhere", strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("logout-everywhere: expected 302, got %d", rec.Code)
+	}
+
+	// The old cookie is now rejected: requireUser sends stale sessions home.
+	req = httptest.NewRequest(http.MethodGet, "/scripts", nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Errorf("old cookie after bump: expected redirect to /, got %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// A cookie minted after the bump carries the new version and works.
+	user, err := store.GetUser(userID)
+	if err != nil || user == nil {
+		t.Fatalf("get user after bump: %v", err)
+	}
+	cookie2, _ := authCookieWithCSRF(userID, "LE")
+	// Re-sign with the new sess_version the way handleCallback would.
+	sd := sessionData{UserID: userID, UserName: "LE", CSRFToken: "test-csrf-" + fmt.Sprint(userID), SessVersion: user.SessVersion}
+	raw, _ := json.Marshal(sd)
+	encoded := base64.URLEncoding.EncodeToString(raw)
+	cookie2 = &http.Cookie{Name: sessionCookieName, Value: encoded + "." + sessionSign([]byte(encoded))}
+	req = httptest.NewRequest(http.MethodGet, "/scripts", nil)
+	req.AddCookie(cookie2)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("fresh cookie after bump: expected 200, got %d", rec.Code)
+	}
+}
+
+// TestBulkDeleteAndEmptyTrash covers the list-page bulk delete and the trash
+// page's "empty trash" purge.
+func TestBulkDeleteAndEmptyTrash(t *testing.T) {
+	userID := mustCreateUser(t, "sub-bd", "bd@example.com", "BD")
+	cookie, csrf := authCookieWithCSRF(userID, "BD")
+
+	id1 := newScriptViaHandler(t, cookie)
+	id2 := newScriptViaHandler(t, cookie)
+	id3 := newScriptViaHandler(t, cookie)
+
+	// Bulk delete two scripts at once.
+	req := httptest.NewRequest(http.MethodPost, "/scripts/bulk-delete",
+		strings.NewReader("_csrf="+csrf+"&ids="+fmt.Sprintf("%d,%d", id1, id2)))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("bulk delete: expected 302, got %d", rec.Code)
+	}
+
+	// They're gone from the list and present in the trash.
+	scripts, err := store.ListScripts(userID)
+	if err != nil || len(scripts) != 1 {
+		t.Errorf("after bulk delete: expected 1 active script, got %d (err %v)", len(scripts), err)
+	}
+	trashed, err := store.ListTrash(userID)
+	if err != nil || len(trashed) != 2 {
+		t.Errorf("after bulk delete: expected 2 trashed, got %d (err %v)", len(trashed), err)
+	}
+
+	// Empty trash purges all of them for real.
+	req = httptest.NewRequest(http.MethodPost, "/scripts/trash/empty", strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("empty trash: expected 302, got %d", rec.Code)
+	}
+	trashed, err = store.ListTrash(userID)
+	if err != nil || len(trashed) != 0 {
+		t.Errorf("after empty trash: expected 0 trashed, got %d (err %v)", len(trashed), err)
+	}
+	scripts, err = store.ListScripts(userID)
+	if err != nil || len(scripts) != 1 || scripts[0].ID != id3 {
+		t.Errorf("active scripts wrong after empty trash: %d (err %v)", len(scripts), err)
+	}
+}
+
+// TestSharePagePDF verifies the public share page offers a PDF download with
+// the right content type.
+func TestSharePagePDF(t *testing.T) {
+	userID := mustCreateUser(t, "sub-sp", "sp@example.com", "SP")
+	cookie, csrf := authCookieWithCSRF(userID, "SP")
+	id := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, id, "PDF Share", "", "INT. ROOM - DAY\nJOHN\nHello.")
+
+	// Mint the share token.
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/share", id), strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	var shareResp struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &shareResp); err != nil || shareResp.Token == "" {
+		t.Fatalf("share create: %s", rec.Body.String())
+	}
+
+	// Public PDF, no cookie.
+	req = httptest.NewRequest(http.MethodGet, "/share/"+shareResp.Token+"/download/pdf", nil)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("share pdf: expected 200, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/pdf" {
+		t.Errorf("share pdf content type: expected application/pdf, got %q", ct)
+	}
+	if !strings.HasPrefix(rec.Body.String(), "%PDF") {
+		t.Errorf("share pdf body: expected PDF magic, got %q", rec.Body.String()[:10])
+	}
+
+	// Share page advertises the PDF download.
+	req = httptest.NewRequest(http.MethodGet, "/share/"+shareResp.Token, nil)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "/download/pdf") {
+		t.Errorf("share page missing PDF download link")
+	}
+}
+
+// TestWorkspaceBatchHooks verifies the workspace page carries this batch's UI:
+// focus mode, daily word tracking, find-bar keyboard nav ids.
+func TestWorkspaceBatchHooks(t *testing.T) {
+	userID := mustCreateUser(t, "sub-wh", "wh@example.com", "WH")
+	cookie, _ := authCookieWithCSRF(userID, "WH")
+	id := newScriptViaHandler(t, cookie)
+
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d", id), nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	html := rec.Body.String()
+	for _, want := range []string{"focus-btn", "today-words", "find-input", "find-next", "find-prev"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("workspace missing %q", want)
+		}
+	}
+}

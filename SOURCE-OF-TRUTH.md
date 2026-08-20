@@ -116,6 +116,8 @@ go vet ./...
 | POST | `/account/delete` | `handleAccountDelete` | required + CSRF + `confirm=DELETE` |
 | POST | `/scripts/{id}/restore` | `handleRestoreFromTrash` | required + owner + CSRF |
 | POST | `/scripts/{id}/purge` | `handlePurgeScript` | required + owner + CSRF (irreversible) |
+| POST | `/scripts/bulk-delete` | `handleBulkDelete` | required + CSRF (comma-separated ids → trash) |
+| POST | `/scripts/trash/empty` | `handleEmptyTrash` | required + CSRF (purge all trash, irreversible) |
 | POST | `/scripts/{id}/share` | `handleShareCreate` | required + owner + CSRF |
 | POST | `/scripts/{id}/share/revoke` | `handleShareRevoke` | required + owner + CSRF |
 | GET | `/scripts/{id}/history` | `handleHistory` | required + owner (version list) |
@@ -123,6 +125,8 @@ go vet ./...
 | POST | `/scripts/{id}/restore/{version}` | `handleRestore` | required + owner + CSRF |
 | GET | `/share/{token}` | `limitShare(handleSharePage)` | public (token is the capability, per-IP limited) |
 | GET | `/share/{token}/download` | `limitShare(handleShareDownload)` | public (token is the capability, per-IP limited) |
+| GET | `/share/{token}/download/pdf` | `limitShare(handleSharePDF)` | public (PDF, token is the capability) |
+| POST | `/account/logout-everywhere` | `handleLogoutEverywhere` | required + CSRF (bumps `sess_version`, invalidates all sessions) |
 
 "required + owner" means: no session → 302 to `/`; session but not the
 script's owner → 404.
@@ -153,7 +157,8 @@ script's owner → 404.
 ## Schema (SQLite, migrated at startup)
 
 ```sql
-users(id INTEGER PK, google_sub TEXT UNIQUE, email TEXT, name TEXT, created_at TEXT);
+users(id INTEGER PK, google_sub TEXT UNIQUE, email TEXT, name TEXT,
+      sess_version INTEGER DEFAULT 0, created_at TEXT);  -- bumped by "log out everywhere"
 scripts(id INTEGER PK, user_id INTEGER REFERENCES users(id), title TEXT,
         logline TEXT DEFAULT '', byline TEXT DEFAULT '', contact TEXT DEFAULT '',
         word_goal INTEGER DEFAULT 0, share_token TEXT, deleted_at TEXT,
@@ -210,6 +215,10 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
     page (formatted read-only + `.txt` download). Revoking clears it. The
     token is minted via the same crypto/rand source as OAuth state and the
     app refuses (500) if the RNG ever fails rather than mint an empty
+    token. The alphabet is `base64.RawURLEncoding` — never `/`, `+`, or
+    `=` — so a token can never split a `/share/{token}` route (a regression
+    where `base64.StdEncoding` could emit `/` and silently fall through to
+    the homepage is fixed and guarded by `TestShareTokenIsURLSafe`).
     token. Duplicate never copies the token.
 8c. **History is autosave + undo.** Each save snapshots the previous state
     into `script_versions` (pruned to `maxVersionsPerScript`); restore
@@ -261,6 +270,22 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
 8n. **Account deletion is deliberate.** The `/account/delete` form requires
     typing `DELETE` and a valid CSRF token; the session is cleared after so
     a stale cookie can't resurrect the account.
+8o. **Sessions are versioned so "log out everywhere" is instant.**
+    `users.sess_version` increments on `/account/logout-everywhere`; every
+    cookie carries the version it was minted at and `requireUser` rejects
+    older ones (redirect home). No session registry needed — just one
+    integer per user.
+8p. **Bulk operations are soft where possible.** `POST /scripts/bulk-delete`
+    and `POST /scripts/trash/empty` follow the trash rules: bulk delete
+    soft-deletes (recoverable) and clears share tokens; empty trash is the
+    single irreversible purge-all.
+8q. **The server drains on shutdown.** `run()` uses
+    `signal.NotifyContext` (SIGINT/SIGTERM) and `server.Shutdown` with a
+    5 s timeout, so an in-flight save finishes before exit — important
+    because the client's `sendBeacon` relies on the request completing.
+8r. **Share links carry the same export surface as the owner view.**
+    `/share/{token}/download/pdf` reuses `formatScriptPDF`, so a recipient
+    of a share link gets the same PDF the author would.
 9. **Ads behind an env flag.** `ADSENSE_CLIENT` set → real AdSense auto-ad
    tags in every slot; unset → the "your ad here" placeholder. The user
    supplies real ad unit ids.

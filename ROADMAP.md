@@ -152,6 +152,18 @@ and export to .txt to continue in a text file."
     status announcements, and `scripts/smoke.sh` (14 checks) proves a
     deployed instance is serving correctly.
 
+9g. **Session control, trash ergonomics, writing focus — DONE.** "Log out
+    everywhere" bumps a per-user session version so every older cookie dies
+    instantly — no session registry needed. The trash gained an Empty
+    Trash purge and the list gained bulk delete (checkboxes → one request).
+    Share links now carry a PDF download alongside the .txt. Focus mode
+    hides everything but the editor; the footer tracks "today: N words";
+    find &amp; replace navigates with Enter/Shift+Enter. The server drains
+    in-flight saves on SIGTERM. A real regression was caught and fixed
+    here: share tokens were minted with `base64.StdEncoding`, whose `/`
+    could split the `/share/{token}` route and silently land on the
+    homepage — now URL-safe, with a 200-token guard test.
+
 ## Phase 3 — Monetization and scale
 
 10. **Ads — DONE (scaffolding).** Every slot renders a real AdSense auto-ad

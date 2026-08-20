@@ -17,8 +17,10 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -64,10 +66,11 @@ var oauthConfig = initOAuthConfig()
 // the cookie. It is never written to new cookies; it exists only so
 // handleCallback can import that content into the database once.
 type sessionData struct {
-	UserID    int64  `json:"user_id"`
-	UserName  string `json:"user_name"`
-	CSRFToken string `json:"csrf,omitempty"`
-	Script    string `json:"script,omitempty"`
+	UserID      int64  `json:"user_id"`
+	UserName    string `json:"user_name"`
+	CSRFToken   string `json:"csrf,omitempty"`
+	SessVersion int64  `json:"sv,omitempty"` // bumped by "log out everywhere"
+	Script      string `json:"script,omitempty"`
 }
 
 // adSlotHTML is the creative shown in every ad slot. When ADSENSE_CLIENT is
@@ -213,6 +216,9 @@ var workspaceHTML = `<!doctype html>
 			.header {flex-wrap: wrap; gap: 0.4rem;}
 		}
 		.visually-hidden {position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;}
+		body.focus-mode .header, body.focus-mode .toolbar, body.focus-mode .meta-row, body.focus-mode .share-panel, body.focus-mode .find-bar, body.focus-mode .footer, body.focus-mode .ad-banner, body.focus-mode .ad-interstitial, body.focus-mode .conflict-note {display: none;}
+		body.focus-mode {padding: 0;}
+		body.focus-mode .editor-wrap {height: 100vh; max-height: none; border: none; border-radius: 0;}
 		@media print {
 			body * {visibility: hidden;}
 			#print-zone, #print-zone * {visibility: visible;}
@@ -265,6 +271,7 @@ var workspaceHTML = `<!doctype html>
 		<button type="button" class="btn" id="stats-btn">Stats</button>
 		<button type="button" class="btn" id="find-btn">Find</button>
 		<button type="button" class="btn" id="print-btn">Print</button>
+		<button type="button" class="btn" id="focus-btn" title="Focus mode: hide everything but the script">Focus</button>
 		<button type="button" class="btn" id="help-btn" title="Keyboard shortcuts">?</button>
 	</div>
 	<div class="find-bar" id="find-bar" hidden>
@@ -297,7 +304,7 @@ var workspaceHTML = `<!doctype html>
 	<div class="formatted-view" id="formatted-view" hidden></div>
 	</div>
 	<div class="ad-interstitial" id="ad-interstitial">{{index .AdSlots "ad-interstitial"}}</div>
-	<div class="footer"><span id="word-count" class="word-count"></span><span id="goal-area" style="display:none"> &middot; <span class="goal-bar"><span class="fill" id="goal-fill"></span></span> <span id="goal-label"></span></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
+	<div class="footer"><span id="word-count" class="word-count"></span><span id="goal-area" style="display:none"> &middot; <span class="goal-bar"><span class="fill" id="goal-fill"></span></span> <span id="goal-label"></span></span> &middot; <span id="today-words" class="word-count"></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
 	<script>
 		var SAMPLE_SCREENPLAY = "FADE IN:\n\nINT. COFFEE SHOP - DAY\n\nA quiet corner table. Morning light through the window.\n\nJULIA (20s)\nLattes have gotten expensive.\n\nSAM (20s)\nEverything has.\n\nJulia slides a notebook across the table. SAM picks it up.\n\nSAM\nIs this the whole script?\n\nJULIA\nIt's a start.\n\nEXT. COFFEE SHOP - CONTINUOUS\n\nThe street is waking up. Julia drains her cup and stands.\n\nJULIA\nFinish it with me.\n\nFADE OUT.";
 		(function () {
@@ -320,6 +327,7 @@ var workspaceHTML = `<!doctype html>
 			var formatToggle = document.getElementById('format-toggle');
 			var formattedView = document.getElementById('formatted-view');
 			var wordCountEl = document.getElementById('word-count');
+			var todayWordsEl = document.getElementById('today-words');
 			var goalArea = document.getElementById('goal-area');
 			var goalFill = document.getElementById('goal-fill');
 			var goalLabel = document.getElementById('goal-label');
@@ -563,11 +571,34 @@ var workspaceHTML = `<!doctype html>
 				}, 50);
 			});
 
+			// --- daily word tracker ---
+			// Client-side "words written today": the largest word count we have
+			// seen this calendar day (across scripts), stored per-day so it
+			// survives reloads without needing the server.
+			function todayKey() {
+				var d = new Date();
+				return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+			}
+			function recordWords(n) {
+				try {
+					var all = JSON.parse(localStorage.getItem('sw:daily') || '{}');
+					var k = todayKey();
+					if (!all[k] || n > all[k]) all[k] = n;
+					// Keep only the last 30 days.
+					var keys = Object.keys(all).sort();
+					while (keys.length > 30) { delete all[keys.shift()]; }
+					localStorage.setItem('sw:daily', JSON.stringify(all));
+					return all[k];
+				} catch (e) { return null; }
+			}
+
 			// --- word count / page estimate (screenplay ≈ 500 words/page) ---
 			function updateStats() {
 				var words = (editor.value.trim().match(/\S+/g) || []).length;
 				var pages = Math.max(1, Math.round(words / 500));
+				var today = recordWords(words);
 				wordCountEl.textContent = words + ' words · ~' + pages + ' pages';
+				todayWordsEl.textContent = today ? 'today: ' + today : '';
 				var goal = parseInt(goalInput.value, 10) || 0;
 				if (goal > 0) {
 					goalArea.style.display = '';
@@ -785,6 +816,13 @@ var workspaceHTML = `<!doctype html>
 				applyTheme(current === 'auto' ? 'dark' : current === 'dark' ? 'light' : 'auto');
 			});
 
+			// --- focus mode: hide everything but the script ---
+			document.getElementById('focus-btn').addEventListener('click', function () {
+				document.body.classList.toggle('focus-mode');
+				this.textContent = document.body.classList.contains('focus-mode') ? 'Exit focus' : 'Focus';
+				editor.focus();
+			});
+
 			// --- find & replace ---
 			// Rebuilds the match list; the current match is highlighted in the
 			// textarea via selection. Matches are found case-insensitively.
@@ -832,6 +870,19 @@ var workspaceHTML = `<!doctype html>
 				findMatches(findInput.value);
 				matchIndex--;
 				showMatch();
+			});
+			// Enter = next match, Shift+Enter = previous, Esc closes.
+			[findInput, replaceInput].forEach(function (inp) {
+				inp.addEventListener('keydown', function (e) {
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						findMatches(findInput.value);
+						matchIndex += e.shiftKey ? -1 : 1;
+						showMatch();
+					} else if (e.key === 'Escape') {
+						findBar.hidden = true;
+					}
+				});
 			});
 			document.getElementById('replace-one').addEventListener('click', function () {
 				if (matchIndex < 0) return;
@@ -1160,11 +1211,17 @@ var scriptsListHTML = `<!doctype html>
 	</div>
 	{{if .Scripts}}
 	<input type="search" id="search-input" class="search-input" placeholder="Search by title or logline…">
+	<form method="POST" action="/scripts/bulk-delete" id="bulk-form" data-confirm="Move the selected scripts to the trash?">
+		<input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+		<input type="hidden" name="ids" id="bulk-ids">
+		<button type="submit" class="btn btn-danger" id="bulk-delete-btn" disabled>Delete selected</button>
+	</form>
 	<table id="scripts-table">
-		<thead><tr><th>Title</th><th>Updated</th><th>Actions</th></tr></thead>
+		<thead><tr><th><input type="checkbox" id="select-all" aria-label="Select all"></th><th>Title</th><th>Updated</th><th>Actions</th></tr></thead>
 		<tbody>
 		{{range .Scripts}}
 			<tr data-title="{{.Title}}" data-updated="{{.UpdatedAt.Unix}}" data-id="{{.ID}}">
+				<td><input type="checkbox" class="row-select" value="{{.ID}}" aria-label="Select {{.Title}}"></td>
 				<td><a href="/scripts/{{.ID}}">{{.Title}}</a>{{if .Logline}}<span class="logline">{{.Logline}}</span>{{end}}</td>
 				<td>{{.UpdatedAt.Format "Jan 02, 2006 15:04"}}</td>
 				<td>
@@ -1266,6 +1323,35 @@ var scriptsListHTML = `<!doctype html>
 				rows.forEach(function (tr) { tbody.appendChild(tr); });
 			});
 		}
+		// Bulk delete: checkboxes fill a hidden ids input on submit.
+		var bulkForm = document.getElementById('bulk-form');
+		if (bulkForm) {
+			var bulkIds = document.getElementById('bulk-ids');
+			var bulkBtn = document.getElementById('bulk-delete-btn');
+			var selectAll = document.getElementById('select-all');
+			function updateBulk() {
+				var ids = Array.prototype.slice.call(document.querySelectorAll('.row-select:checked')).map(function (c) { return c.value; });
+				bulkIds.value = ids.join(',');
+				bulkBtn.disabled = ids.length === 0;
+				if (selectAll) {
+					var all = document.querySelectorAll('.row-select');
+					selectAll.checked = all.length > 0 && ids.length === all.length;
+					selectAll.indeterminate = ids.length > 0 && ids.length < all.length;
+				}
+			}
+			document.querySelectorAll('.row-select').forEach(function (c) { c.addEventListener('change', updateBulk); });
+			if (selectAll) {
+				selectAll.addEventListener('change', function () {
+					document.querySelectorAll('.row-select').forEach(function (c) { c.checked = selectAll.checked; });
+					updateBulk();
+				});
+			}
+			bulkForm.addEventListener('submit', function (e) {
+				var ids = bulkIds.value.split(',').filter(Boolean);
+				if (!ids.length) { e.preventDefault(); return; }
+				if (!window.confirm('Move ' + ids.length + ' selected script(s) to the trash?')) e.preventDefault();
+			});
+		}
 	</script>
 </body>
 </html>`
@@ -1335,6 +1421,10 @@ var trashHTML = `<!doctype html>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
 	<p class="note">Deleted scripts stay here until you restore them or delete them permanently. Version history is preserved.</p>
 	{{if .Scripts}}
+	<form method="POST" action="/scripts/trash/empty" style="margin-bottom:1rem" data-confirm="Permanently delete ALL {{len .Scripts}} trashed scripts? This cannot be undone.">
+		<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+		<button type="submit" class="btn btn-danger">Empty trash ({{len .Scripts}})</button>
+	</form>
 	<table>
 		<thead><tr><th>Title</th><th>Deleted</th><th>Actions</th></tr></thead>
 		<tbody>
@@ -1417,6 +1507,12 @@ var accountHTML = `<!doctype html>
 		<p class="meta">{{.UserName}} &middot; {{.Email}}</p>
 		<p class="meta">{{.ScriptCount}} script(s) on file</p>
 		<p class="note">You can export everything (scripts + history) as JSON from the My Scripts page before deleting.</p>
+		<h2>Sessions</h2>
+		<p class="note">Sign out of every browser and device at once. Your work stays safe on the server.</p>
+		<form method="POST" action="/account/logout-everywhere">
+			<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+			<button type="submit" class="btn">Log out everywhere</button>
+		</form>
 		<h2>Delete my account</h2>
 		<p class="note">This permanently deletes your account, all scripts, and all version history. It cannot be undone. Type <b>DELETE</b> to confirm.</p>
 		<form method="POST" action="/account/delete">
@@ -1560,13 +1656,17 @@ var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
 </body>
 </html>`))
 
+// generateOAuthState mints an opaque random token used both for OAuth state
+// (stored in a cookie and compared verbatim) and for share links (placed in a
+// URL path). RawURLEncoding keeps the alphabet URL-safe — never '/', '+', or
+// '=' — so a share token can never split a /share/{token} route.
 func generateOAuthState() string {
 	b := make([]byte, 16)
 	_, err := rand.Read(b)
 	if err != nil {
 		return ""
 	}
-	return base64.StdEncoding.EncodeToString(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 func sessionSign(data []byte) string {
@@ -1648,9 +1748,19 @@ func clearSessionCookie(w http.ResponseWriter) {
 
 // requireUser returns the session for a logged-in user, redirecting to the
 // login page otherwise.
+// requireUser returns the session for a logged-in user, redirecting to the
+// login page otherwise. It also checks the session version: a cookie minted
+// before the user's last "log out everywhere" is treated as logged out.
 func requireUser(w http.ResponseWriter, r *http.Request) *sessionData {
 	s := getSession(r)
 	if s == nil || s.UserID == 0 {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return nil
+	}
+	u, err := store.GetUser(s.UserID)
+	if err != nil || u == nil || u.SessVersion != s.SessVersion {
+		// Unknown user (account deleted) or a stale session version.
+		clearSessionCookie(w)
 		http.Redirect(w, r, "/", http.StatusFound)
 		return nil
 	}
@@ -1749,7 +1859,13 @@ func handleCallback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	setSessionCookie(w, &sessionData{UserID: userID, UserName: userInfo.Name})
+	// Carry the current session version so "log out everywhere" (which bumps
+	// it) invalidates this cookie too if it was minted before the bump.
+	sv := int64(0)
+	if u, err := store.GetUser(userID); err == nil && u != nil {
+		sv = u.SessVersion
+	}
+	setSessionCookie(w, &sessionData{UserID: userID, UserName: userInfo.Name, SessVersion: sv})
 
 	redirectURL := os.Getenv("GOOGLE_OAUTH_REDIRECT_WORKSPACE")
 	if redirectURL == "" {
@@ -1956,6 +2072,40 @@ func handleDeleteScript(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/scripts", http.StatusFound)
 }
 
+// handleBulkDelete moves several scripts to the trash at once. The ids come
+// from a comma-separated hidden field filled by the client checkboxes.
+func handleBulkDelete(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		renderError(w, http.StatusForbidden, "Invalid CSRF token")
+		return
+	}
+	ids := []int64{}
+	for _, part := range strings.Split(r.FormValue("ids"), ",") {
+		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil {
+			continue // ignore malformed ids rather than failing the whole batch
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		http.Redirect(w, r, "/scripts", http.StatusFound)
+		return
+	}
+	if err := store.DeleteScripts(s.UserID, ids); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to delete: "+err.Error())
+		return
+	}
+	// Clear share tokens so public links die with the (hidden) scripts.
+	for _, id := range ids {
+		_, _ = store.SetShareToken(s.UserID, id, "")
+	}
+	http.Redirect(w, r, "/scripts", http.StatusFound)
+}
+
 // handleTrashList renders the soft-deleted scripts with restore / permanent
 // delete actions.
 func handleTrashList(w http.ResponseWriter, r *http.Request) {
@@ -2095,6 +2245,23 @@ func handlePurgeScript(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := store.PurgeScript(s.UserID, id); err != nil {
 		renderError(w, http.StatusInternalServerError, "Failed to purge: "+err.Error())
+		return
+	}
+	http.Redirect(w, r, "/scripts/trash", http.StatusFound)
+}
+
+// handleEmptyTrash permanently deletes every trashed script at once.
+func handleEmptyTrash(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		renderError(w, http.StatusForbidden, "Invalid CSRF token")
+		return
+	}
+	if _, err := store.EmptyTrash(s.UserID); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to empty trash: "+err.Error())
 		return
 	}
 	http.Redirect(w, r, "/scripts/trash", http.StatusFound)
@@ -2515,6 +2682,24 @@ func handleShareDownload(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, output)
 }
 
+// handleSharePDF serves a formatted PDF of a shared script — the same
+// document the owner can download, but keyed by the share token instead of a
+// session.
+func handleSharePDF(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	script, err := store.GetScriptByShareToken(token)
+	if err != nil || script == nil {
+		renderError(w, http.StatusNotFound, "Not found")
+		return
+	}
+	pdf := formatScriptPDF(script)
+	filename := slugify(script.Title) + ".pdf"
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(pdf)))
+	w.Write(pdf)
+}
+
 // handleHistory returns the autosave version list for a script as JSON.
 func handleHistory(w http.ResponseWriter, r *http.Request) {
 	s := requireUser(w, r)
@@ -2664,6 +2849,25 @@ func handleExportFountain(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleLogout(w http.ResponseWriter, r *http.Request) {
+	clearSessionCookie(w)
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// handleLogoutEverywhere bumps the user's session version, invalidating
+// every cookie minted before the bump — all devices are logged out at once.
+func handleLogoutEverywhere(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		renderError(w, http.StatusForbidden, "Invalid CSRF token")
+		return
+	}
+	if err := store.BumpSessVersion(s.UserID); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to log out everywhere: "+err.Error())
+		return
+	}
 	clearSessionCookie(w)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
@@ -2917,7 +3121,7 @@ var sharePageTmpl = template.Must(template.New("share").Parse(`<!doctype html>
 		{{if .Byline}}<p class="byline">{{.Byline}}</p>{{end}}
 		{{if .Logline}}<p class="logline">{{.Logline}}</p>{{end}}
 		<pre>{{.Formatted}}</pre>
-		<div class="actions"><a class="btn" href="{{.DownloadURL}}">Download .txt</a></div>
+		<div class="actions"><a class="btn" href="{{.DownloadURL}}">Download .txt</a> <a class="btn" href="{{.DownloadURL}}/pdf">Download PDF</a></div>
 	</div>
 	<div class="footer"><a href="/">ScriptWriter</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
 </body>
@@ -3024,6 +3228,7 @@ func newMux() http.Handler {
 	mux.HandleFunc("GET /login", limitLogin(handleLogin))
 	mux.HandleFunc("GET /auth/callback", limitLogin(handleCallback))
 	mux.HandleFunc("GET /account", handleAccountPage)
+	mux.HandleFunc("POST /account/logout-everywhere", handleLogoutEverywhere)
 	mux.HandleFunc("POST /account/delete", handleAccountDelete)
 	mux.HandleFunc("GET /logout", handleLogout)
 	mux.HandleFunc("GET /privacy", handleLegal("privacy"))
@@ -3033,6 +3238,7 @@ func newMux() http.Handler {
 	mux.HandleFunc("GET /scripts/{id}", handleWorkspace)
 	mux.HandleFunc("POST /scripts/{id}/save", rateLimited(handleSaveScript))
 	mux.HandleFunc("POST /scripts/{id}/delete", handleDeleteScript)
+	mux.HandleFunc("POST /scripts/bulk-delete", handleBulkDelete)
 	mux.HandleFunc("POST /scripts/{id}/duplicate", handleDuplicateScript)
 	mux.HandleFunc("GET /scripts/{id}/download", handleDownloadScript)
 	mux.HandleFunc("GET /scripts/{id}/download/pdf", handleDownloadPDF)
@@ -3045,6 +3251,7 @@ func newMux() http.Handler {
 	mux.HandleFunc("GET /scripts/trash", handleTrashList)
 	mux.HandleFunc("POST /scripts/{id}/restore", handleRestoreFromTrash)
 	mux.HandleFunc("POST /scripts/{id}/purge", handlePurgeScript)
+	mux.HandleFunc("POST /scripts/trash/empty", handleEmptyTrash)
 	mux.HandleFunc("POST /scripts/{id}/share", handleShareCreate)
 	mux.HandleFunc("POST /scripts/{id}/share/revoke", handleShareRevoke)
 	mux.HandleFunc("GET /scripts/{id}/history", handleHistory)
@@ -3052,6 +3259,7 @@ func newMux() http.Handler {
 	mux.HandleFunc("POST /scripts/{id}/restore/{version}", handleRestore)
 	mux.HandleFunc("GET /share/{token}", limitShare(handleSharePage))
 	mux.HandleFunc("GET /share/{token}/download", limitShare(handleShareDownload))
+	mux.HandleFunc("GET /share/{token}/download/pdf", limitShare(handleSharePDF))
 	return withSecurityHeaders(withCompression(mux))
 }
 
@@ -3100,8 +3308,31 @@ func run() error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+
+	// Graceful shutdown: on SIGINT/SIGTERM (Ctrl+C, docker stop, systemd
+	// stop) stop accepting connections and give in-flight saves up to 10s
+	// to finish — never cut a writer's autosave mid-write.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		logger.Info("shutdown signal received, draining connections")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			return fmt.Errorf("graceful shutdown: %w", err)
+		}
+		return nil
 	}
-	return nil
 }
