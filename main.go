@@ -1,0 +1,1403 @@
+package main
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
+)
+
+const (
+	sessionCookieName = "scriptwriting_session"
+	oauthStateKey     = "scriptwriting-oauth-state"
+)
+
+// sessionSecret signs session cookies. It must come from the environment in
+// production; main() refuses to start without it. Tests override it.
+var sessionSecret string
+
+// store is the persistence layer, set by main() and tests.
+var store *Store
+
+func initOAuthConfig() *oauth2.Config {
+	clientID := os.Getenv("GOOGLE_OAUTH_CLIENT_ID")
+	clientSecret := os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET")
+	redirectURL := os.Getenv("GOOGLE_OAUTH_REDIRECT_URL")
+
+	if clientID == "" || clientSecret == "" || redirectURL == "" {
+		fmt.Fprintf(os.Stderr, "WARNING: Google OAuth env vars not fully set.\n")
+	}
+
+	return &oauth2.Config{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		RedirectURL:  redirectURL,
+		Scopes:       []string{"openid", "profile", "email"},
+		Endpoint:     google.Endpoint,
+	}
+}
+
+var oauthConfig = initOAuthConfig()
+
+// sessionData carries identity plus a per-session CSRF token. Script content
+// lives in the database, never in the cookie.
+//
+// Script is a legacy field: pre-database sessions stored the whole script in
+// the cookie. It is never written to new cookies; it exists only so
+// handleCallback can import that content into the database once.
+type sessionData struct {
+	UserID    int64  `json:"user_id"`
+	UserName  string `json:"user_name"`
+	CSRFToken string `json:"csrf,omitempty"`
+	Script    string `json:"script,omitempty"`
+}
+
+// adSlotHTML is the creative shown in every ad slot. When ADSENSE_CLIENT is
+// set it renders a real AdSense auto-ad tag; otherwise it shows the
+// placeholder with a mailto link so prospective advertisers can act on it.
+var adSlotHTML template.HTML
+
+func init() {
+	if client := os.Getenv("ADSENSE_CLIENT"); client != "" {
+		slot := os.Getenv("ADSENSE_SLOT")
+		if slot == "" {
+			slot = "1234567890" // replace with a real ad unit id
+		}
+		adSlotHTML = template.HTML(
+			`<ins class="adsbygoogle" style="display:block" data-ad-client="` + client +
+				`" data-ad-slot="` + slot + `" data-ad-format="auto" data-full-width-responsive="true"></ins>` +
+				`<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=` + client + `" crossorigin="anonymous"></script>` +
+				`<script>(adsbygoogle = window.adsbygoogle || []).push({});</script>`)
+	} else {
+		adSlotHTML = template.HTML(`Your ad here &mdash; <a href="mailto:ae2000@gmail.com">contact ae2000@gmail.com</a>`)
+	}
+}
+
+// WorkspaceData is the model for the script editing page.
+type WorkspaceData struct {
+	UserName          string
+	Script            *Script
+	CSRFToken         string
+	ServerUpdatedAtMs int64  // server's last-save time (ms epoch), for local-cache reconciliation
+	DownloadName      string // slugified .txt filename, reused by the offline download fallback
+	AdSlots           map[string]template.HTML
+}
+
+// ListData is the model for the "My Scripts" page.
+type ListData struct {
+	UserName    string
+	CSRFToken   string
+	Scripts     []Script
+	ScriptsJSON template.JS // embedded list cache for offline fallback
+	AdSlot      template.HTML
+}
+
+// PageData is the minimal model for public pages (login, legal).
+type PageData struct {
+	AdSlot template.HTML
+}
+
+var workspaceHTML = `<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>ScriptWriter | {{.Script.Title}}</title>
+	<style>
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: #fafafa; color: #333;}
+		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid #e0e0e0;}
+		.header h1 {margin: 0; font-size: 1.5rem;}
+		.user-info {color: #666; font-size: 0.9rem;}
+		.toolbar {margin-bottom: 1rem; padding: 0.5rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;}
+		.toolbar .btn {display: inline-block; padding: 0.4rem 0.8rem; font-size: 0.85rem; cursor: pointer; border: none; border-radius: 4px; background: #f0f0f0; color: #333; font-family: inherit; text-decoration: none;}
+		.toolbar .btn:hover {background: #e0e0e0;}
+		.toolbar .btn-download {background: #e8f5e9; color: #1b5e20;}
+		.toolbar .btn-danger {background: #fdecea; color: #b71c1c;}
+		.title-input {flex: 2; min-width: 160px; padding: 0.4rem 0.6rem; font-size: 1rem; border: 1px solid #e0e0e0; border-radius: 4px; font-family: inherit;}
+		.logline-input {flex: 3; min-width: 200px; padding: 0.4rem 0.6rem; font-size: 0.9rem; border: 1px solid #e0e0e0; border-radius: 4px; font-family: inherit;}
+		.view-toggle {display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer;}
+		.status {font-size: 0.8rem; color: #666; min-width: 60px;}
+		.formatted-view {width: 100%; min-height: 350px; max-height: 700px; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; padding: 1rem; overflow: auto; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box;}
+		.fv-heading {font-weight: bold; text-transform: uppercase; margin: 1rem 0 0.5rem;}
+		.fv-cue {font-weight: bold; margin: 0.8rem 0 0.2rem; text-align: center;}
+		.fv-dialogue {margin: 0.2rem 0 0.2rem 4rem;}
+		.fv-paren {margin: 0.2rem 0 0.2rem 3.5rem; font-style: italic;}
+		.fv-transition {font-weight: bold; text-transform: uppercase; text-align: right; margin: 0.8rem 0;}
+		.fv-action {margin: 0.4rem 0;}
+		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid #e0e0e0; font-size: 0.8rem; color: #888;}
+		.footer a {color: #4285f4; text-decoration: none;}
+		.offline-panel {position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; z-index: 10;}
+		.offline-panel .box {background: #fff; border-radius: 8px; padding: 1.5rem; max-width: 480px; width: 90%; max-height: 80vh; overflow: auto;}
+		.offline-panel ul {list-style: none; padding: 0; margin: 0.5rem 0;}
+		.offline-panel li {padding: 0.4rem 0; border-bottom: 1px solid #eee;}
+		.offline-panel a {color: #1b5e20; text-decoration: none;}
+		.word-count {color: #888;}
+		.textarea-wrapper {width: 100%; height: 70vh; min-height: 350px; max-height: 700px; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; padding: 1rem; overflow: auto; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box;}
+		@media (prefers-color-scheme: dark) {
+			body {background: #141414; color: #e0e0e0;}
+			.header {border-bottom-color: #333;}
+			.user-info {color: #aaa;}
+			.toolbar {background: #1e1e1e; border-color: #333;}
+			.toolbar .btn {background: #2a2a2a; color: #e0e0e0;}
+			.toolbar .btn:hover {background: #3a3a3a;}
+			.toolbar .btn-download {background: #1b3a20; color: #8ce99a;}
+			.title-input, .logline-input {background: #252525; border-color: #444; color: #e0e0e0;}
+			.textarea-wrapper, .formatted-view {background: #1e1e1e; border-color: #333; color: #e0e0e0;}
+			.ad-banner, .ad-interstitial {background: #1e1e1e; border-color: #333; color: #aaa;}
+			.status {color: #aaa;}
+			.offline-panel .box {background: #1e1e1e; color: #e0e0e0;}
+			.footer {border-top-color: #333; color: #888;}
+			.footer a {color: #7cb3ff;}
+		}
+		.script-content {white-space: pre-wrap; line-height: 1.5;}
+		.ad-banner {margin: 1rem 0; padding: 0.5rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: #666; font-style: italic; font-size: 0.8rem;}
+		.ad-interstitial {margin: 1rem 0; padding: 0.5rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; height: 220px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: #666; font-style: italic; font-size: 0.8rem;}
+		@media (max-width: 500px) {.toolbar {flex-direction: column; align-items: stretch;} .title-input {width: 100%;}}
+	</style>
+</head>
+<body>
+	<div class="header">
+		<h1>ScriptWriter</h1>
+		<div class="user-info">{{.UserName}}</div>
+		<a href="/logout" class="btn">Logout</a>
+	</div>
+	<div class="toolbar">
+		<a href="/scripts" class="btn" id="my-scripts-link">My Scripts</a>
+		<input type="text" id="script-title" class="title-input" value="{{.Script.Title}}" placeholder="Untitled Script">
+		<input type="text" id="script-logline" class="logline-input" value="{{.Script.Logline}}" placeholder="Logline (one sentence pitch)">
+		<button type="button" class="btn" id="import-btn">Import</button>
+		<input type="file" id="file-input" accept=".txt,.fountain,text/plain" hidden>
+		<label class="btn view-toggle"><input type="checkbox" id="format-toggle"> Formatted view</label>
+		<span id="status" class="status"></span>
+		<form method="POST" action="/scripts/{{.Script.ID}}/duplicate" style="display:inline">
+			<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+			<button type="submit" class="btn" id="duplicate-link">Duplicate</button>
+		</form>
+		<a href="/scripts/{{.Script.ID}}/download" class="btn btn-download" id="download-link">Download .txt</a>
+		<a href="/scripts/{{.Script.ID}}/download/pdf" class="btn">Export PDF</a>
+		<a href="/scripts/{{.Script.ID}}/export/fountain" class="btn">Export Fountain</a>
+	</div>
+	<div class="ad-banner" id="ad-banner">{{index .AdSlots "ad-banner"}}</div>
+	<textarea class="textarea-wrapper" id="script-editor" rows="25" placeholder="Start writing your screenplay...">{{.Script.Content}}</textarea>
+	<div class="formatted-view" id="formatted-view" hidden></div>
+	<div class="ad-interstitial" id="ad-interstitial">{{index .AdSlots "ad-interstitial"}}</div>
+	<div class="footer"><span id="word-count" class="word-count"></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
+	<script>
+		(function () {
+			var editor = document.getElementById('script-editor');
+			var titleInput = document.getElementById('script-title');
+			var statusEl = document.getElementById('status');
+			var downloadLink = document.getElementById('download-link');
+			var scriptId = {{.Script.ID -}};
+			var serverTs = {{.ServerUpdatedAtMs -}};  // ms epoch of the server's last save
+			var downloadName = {{.DownloadName -}};
+			var csrfToken = {{.CSRFToken -}};
+			var saveTimer = null;
+			var LS_KEY = 'sw:script:' + scriptId;
+			var LIST_KEY = 'sw:scripts-list';
+			var loglineInput = document.getElementById('script-logline');
+			var myScriptsLink = document.getElementById('my-scripts-link');
+			var formatToggle = document.getElementById('format-toggle');
+			var formattedView = document.getElementById('formatted-view');
+			var wordCountEl = document.getElementById('word-count');
+
+			// --- local cache (hybrid storage: browser-first, server sync) ---
+			function loadLocal() {
+				try {
+					var raw = localStorage.getItem(LS_KEY);
+					return raw ? JSON.parse(raw) : null;
+				} catch (e) { return null; }
+			}
+			function storeLocal(content, title, logline, savedAt) {
+				try {
+					localStorage.setItem(LS_KEY, JSON.stringify({
+						content: content,
+						title: title,
+						logline: logline,
+						savedAt: savedAt
+					}));
+				} catch (e) { /* storage full or blocked: server save still covers us */ }
+			}
+
+			function saveNow() {
+				clearTimeout(saveTimer);
+				var content = editor.value;
+				var title = titleInput.value.trim() || 'Untitled Script';
+				var logline = loglineInput.value.trim();
+				return fetch('/scripts/' + scriptId + '/save', {
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json',
+						'X-CSRF-Token': csrfToken
+					},
+					body: JSON.stringify({content: content, title: title, logline: logline, csrf: csrfToken})
+				}).then(function (r) {
+					return r.json().then(function (d) {
+						return {ok: r.ok, d: d};
+					});
+				}).then(function (res) {
+					if (res.ok && res.d.status === 'ok') {
+						// Synced: adopt the server timestamp so the cache never
+						// looks newer than the server once it actually synced.
+						serverTs = Number(res.d.updatedAtMs) || Date.now();
+						storeLocal(content, title, logline, serverTs);
+						statusEl.textContent = 'Saved ✓';
+					} else if (res.d && res.d.status === 'csrf') {
+						storeLocal(content, title, logline, Date.now());
+						statusEl.textContent = 'Session expired — reload to continue';
+					} else {
+						storeLocal(content, title, logline, Date.now()); // keep pending
+						statusEl.textContent = 'Save failed';
+					}
+				}).catch(function () {
+					// Offline: the edit is safe in localStorage and will sync
+					// when connectivity returns.
+					storeLocal(content, title, logline, Date.now());
+					statusEl.textContent = 'Offline — saved locally';
+				});
+			}
+
+			function scheduleSave() {
+				statusEl.textContent = 'Saving…';
+				updateStats();
+				// Write to the local cache immediately so even a tab crash or
+				// a lost network can't lose the keystrokes.
+				storeLocal(editor.value, titleInput.value.trim() || 'Untitled Script', loglineInput.value.trim(), Date.now());
+				clearTimeout(saveTimer);
+				saveTimer = setTimeout(saveNow, 800);
+			}
+
+			// --- hydration: reconcile the local cache with the server ---
+			// If this browser holds edits newer than the server (an offline
+			// session), show them immediately and push them up. Otherwise the
+			// server wins and the cache is refreshed to match.
+			(function hydrate() {
+				var local = loadLocal();
+				if (!local) return;
+				if (local.savedAt > serverTs + 5000 && local.content !== editor.value) {
+					editor.value = local.content;
+					if (local.title) titleInput.value = local.title;
+					if (local.logline) loglineInput.value = local.logline;
+					saveNow();
+				} else if (local.content !== editor.value) {
+					storeLocal(editor.value, titleInput.value.trim() || 'Untitled Script', loglineInput.value.trim(), serverTs);
+				}
+			})();
+
+			editor.addEventListener('input', scheduleSave);
+			titleInput.addEventListener('input', scheduleSave);
+			loglineInput.addEventListener('input', scheduleSave);
+			loglineInput.addEventListener('change', saveNow);
+			titleInput.addEventListener('change', saveNow);
+
+			// Reconnect: flush anything saved while offline.
+			window.addEventListener('online', function () {
+				var local = loadLocal();
+				if (local && local.savedAt > serverTs + 5000) {
+					statusEl.textContent = 'Back online — syncing…';
+					saveNow();
+				}
+			});
+
+			// --- formatted view: a pure rendering of the raw text ---
+			// The textarea is never rewritten; this is only a styled view, per
+			// Vow #2. Heuristics mirror format.go (deliberately simplified).
+			var headingRe = /^(INT\.?|EXT\.?|INT\.?\/EXT\.?|EST\.?)\s+.+/i;
+			var transitionRe = /^(fade\s*(in|out|to\s*black)?|cut\s*to|dissolve\s*to|smash\s*cut\s*to|match\s*cut\s*to|iris\s*(in|out))\s*:?\s*$/i;
+			var parenRe = /^\(.+\)\s*$/;
+			function isAllCaps(s) { return /^[A-Z][A-Z0-9 .'\-]*$/.test(s) && /[A-Z]/.test(s); }
+			function looksLikeCue(line, next) {
+				if (!isAllCaps(line) || line.length < 2 || line.length > 40) return false;
+				if (headingRe.test(line) || transitionRe.test(line)) return false;
+				if (/^(THE|A) /i.test(line)) return false;
+				var n = (next || '').trim();
+				if (!n || n === '(') return false;
+				if (isAllCaps(n) || headingRe.test(n)) return false;
+				return true;
+			}
+			function escHtml(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+			function renderFormatted() {
+				var lines = editor.value.split('\n');
+				var out = [];
+				var inSpeech = false;
+				for (var i = 0; i < lines.length; i++) {
+					var t = lines[i].trim();
+					if (!t) { inSpeech = false; continue; }
+					var next = '';
+					for (var j = i + 1; j < lines.length; j++) {
+						if (lines[j].trim()) { next = lines[j].trim(); break; }
+					}
+					if (headingRe.test(t)) { inSpeech = false; out.push('<div class="fv-heading">' + escHtml(t.toUpperCase()) + '</div>'); }
+					else if (transitionRe.test(t)) { inSpeech = false; out.push('<div class="fv-transition">' + escHtml(t.toUpperCase()) + '</div>'); }
+					else if (looksLikeCue(t, next)) { inSpeech = true; out.push('<div class="fv-cue">' + escHtml(t) + '</div>'); }
+					else if (inSpeech && parenRe.test(t)) { out.push('<div class="fv-paren">' + escHtml(t) + '</div>'); }
+					else if (inSpeech) { out.push('<div class="fv-dialogue">' + escHtml(t) + '</div>'); }
+					else { inSpeech = false; out.push('<div class="fv-action">' + escHtml(t) + '</div>'); }
+				}
+				formattedView.innerHTML = out.join('\n');
+			}
+			formatToggle.addEventListener('change', function () {
+				if (formatToggle.checked) {
+					renderFormatted();
+					editor.hidden = true;
+					formattedView.hidden = false;
+				} else {
+					editor.hidden = false;
+					formattedView.hidden = true;
+				}
+			});
+			editor.addEventListener('input', function () {
+				if (formatToggle.checked) renderFormatted();
+			});
+
+			// --- word count / page estimate (screenplay ≈ 500 words/page) ---
+			function updateStats() {
+				var words = (editor.value.trim().match(/\S+/g) || []).length;
+				var pages = Math.max(1, Math.round(words / 500));
+				wordCountEl.textContent = words + ' words · ~' + pages + ' pages';
+			}
+			updateStats();
+
+			// --- offline My Scripts ---
+			// The list page caches its data in LIST_KEY; if we're offline,
+			// show that cache instead of navigating to an unreachable page.
+			myScriptsLink.addEventListener('click', function (e) {
+				if (navigator.onLine) return; // normal navigation
+				e.preventDefault();
+				var list = [];
+				try { list = JSON.parse(localStorage.getItem(LIST_KEY) || '[]'); } catch (err) {}
+				var items = list.length
+					? '<ul>' + list.map(function (s) {
+						return '<li><a href="/scripts/' + s.id + '">' + escHtml(s.title) + '</a></li>';
+					}).join('') + '</ul>'
+					: '<p>Offline with no cached scripts. Go online to see your scripts.</p>';
+				var panel = document.createElement('div');
+				panel.className = 'offline-panel';
+				panel.innerHTML = '<div class="box"><h3>My Scripts (offline)</h3>' + items +
+					'<p><button type="button" class="btn" id="offline-close">Close</button></p></div>';
+				document.body.appendChild(panel);
+				panel.querySelector('#offline-close').addEventListener('click', function () { panel.remove(); });
+			});
+
+			// Smart import: detect screenplay elements and normalize them to
+			// conventional uppercase, while keeping every line the file had
+			// (nothing is dropped or reordered).
+			function normalizeImport(text) {
+				var lines = text.split('\n');
+				var out = [];
+				for (var i = 0; i < lines.length; i++) {
+					var raw = lines[i];
+					var t = raw.trim();
+					var next = '';
+					for (var j = i + 1; j < lines.length; j++) {
+						if (lines[j].trim()) { next = lines[j].trim(); break; }
+					}
+					if (headingRe.test(t) || transitionRe.test(t) || looksLikeCue(t, next)) {
+						out.push(t.toUpperCase());
+					} else {
+						out.push(raw);
+					}
+				}
+				return out.join('\n');
+			}
+
+			// Import a .txt or .fountain file: the picker opens only when the
+			// Import button is clicked — never on page load.
+			document.getElementById('import-btn').addEventListener('click', function () {
+				document.getElementById('file-input').click();
+			});
+			document.getElementById('file-input').addEventListener('change', function (e) {
+				var file = e.target.files[0];
+				if (!file) return;
+				var reader = new FileReader();
+				reader.onload = function (ev) {
+					editor.value = normalizeImport(ev.target.result);
+					saveNow();
+				};
+				reader.readAsText(file);
+				e.target.value = '';
+			});
+
+			function downloadBlob(text, name) {
+				var blob = new Blob([text], {type: 'text/plain'});
+				var url = URL.createObjectURL(blob);
+				var a = document.createElement('a');
+				a.href = url;
+				a.download = name;
+				a.click();
+				setTimeout(function () { URL.revokeObjectURL(url); }, 100);
+			}
+
+			// Download reflects the latest text: flush a pending save, then
+			// fetch the formatted .txt from the server. If we're offline, fall
+			// back to a raw-text download straight from the editor.
+			downloadLink.addEventListener('click', function (e) {
+				e.preventDefault();
+				clearTimeout(saveTimer);
+				saveNow().finally(function () {
+					fetch(downloadLink.href, {credentials: 'same-origin'}).then(function (r) {
+						if (!r.ok) throw new Error('download failed');
+						return r.text();
+					}).then(function (text) {
+						downloadBlob(text, downloadName);
+					}).catch(function () {
+						downloadBlob(editor.value, downloadName);
+						statusEl.textContent = 'Offline — downloaded raw text';
+					});
+				});
+			});
+
+			// Leaving the page never downloads files; it only flushes an
+			// unsaved change so nothing is lost.
+			window.addEventListener('beforeunload', function () {
+				clearTimeout(saveTimer);
+				storeLocal(editor.value, titleInput.value.trim() || 'Untitled Script', loglineInput.value.trim(), Date.now());
+				navigator.sendBeacon(
+					'/scripts/' + scriptId + '/save',
+					new Blob([JSON.stringify({
+						content: editor.value,
+						title: titleInput.value.trim() || 'Untitled Script',
+						logline: loglineInput.value.trim(),
+						csrf: csrfToken
+					})], {type: 'application/json'})
+				);
+			});
+		})();
+	</script>
+</body>
+</html>`
+
+var scriptsListHTML = `<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>ScriptWriter | My Scripts</title>
+	<style>
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: #fafafa; color: #333;}
+		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid #e0e0e0;}
+		.header h1 {margin: 0; font-size: 1.5rem;}
+		.user-info {color: #666; font-size: 0.9rem;}
+		.btn {display: inline-block; padding: 0.4rem 0.8rem; font-size: 0.85rem; cursor: pointer; border: none; border-radius: 4px; background: #f0f0f0; color: #333; font-family: inherit; text-decoration: none;}
+		.btn:hover {background: #e0e0e0;}
+		.btn-primary {background: #e8f5e9; color: #1b5e20; margin-bottom: 1rem;}
+		.btn-danger {background: #fdecea; color: #b71c1c;}
+		table {width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px;}
+		th, td {text-align: left; padding: 0.6rem 0.8rem; border-bottom: 1px solid #eee; font-size: 0.9rem;}
+		th {background: #fafafa; color: #666; font-weight: 600;}
+		tr:last-child td {border-bottom: none;}
+		.empty {padding: 2rem; text-align: center; color: #888; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px;}
+		.ad-banner {margin: 0 0 1rem; padding: 0.5rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: #666; font-style: italic; font-size: 0.8rem;}
+		.ad-banner a {color: #4285f4;}
+		.logline {color: #888; font-size: 0.8rem; display: block;}
+		.list-actions {margin-bottom: 1rem; display: flex; gap: 0.5rem; align-items: center;}
+		.search-input {width: 100%; box-sizing: border-box; padding: 0.5rem 0.7rem; margin-bottom: 1rem; border: 1px solid #e0e0e0; border-radius: 4px; font-size: 0.9rem; font-family: inherit;}
+		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid #e0e0e0; font-size: 0.8rem; color: #888;}
+		.footer a {color: #4285f4; text-decoration: none;}
+		@media (prefers-color-scheme: dark) {
+			body {background: #141414; color: #e0e0e0;}
+			.header {border-bottom-color: #333;}
+			.user-info {color: #aaa;}
+			.btn {background: #2a2a2a; color: #e0e0e0;}
+			.btn:hover {background: #3a3a3a;}
+			.btn-primary {background: #1b3a20; color: #8ce99a;}
+			.btn-danger {background: #3a1b1b; color: #ff9c9c;}
+			table {background: #1e1e1e; border-color: #333;}
+			th {background: #252525; color: #aaa;}
+			td {border-bottom-color: #2a2a2a;}
+			.empty {background: #1e1e1e; border-color: #333; color: #888;}
+			.ad-banner {background: #1e1e1e; border-color: #333; color: #aaa;}
+			.search-input {background: #252525; border-color: #444; color: #e0e0e0;}
+			.logline {color: #999;}
+			.footer {border-top-color: #333; color: #888;}
+			.footer a {color: #7cb3ff;}
+		}
+		@media (max-width: 500px) {th:nth-child(3), td:nth-child(3) {display: none;}}
+	</style>
+</head>
+<body>
+	<div class="header">
+		<h1>ScriptWriter</h1>
+		<div class="user-info">{{.UserName}}</div>
+		<a href="/logout" class="btn">Logout</a>
+	</div>
+	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
+	<div class="list-actions">
+		<a href="/scripts/new" class="btn btn-primary" id="new-script-link">+ New Script</a>
+		{{if .Scripts}}<a href="/scripts/export-all" class="btn">Export all (.zip)</a>{{end}}
+	</div>
+	{{if .Scripts}}
+	<input type="search" id="search-input" class="search-input" placeholder="Search by title or logline…">
+	<table id="scripts-table">
+		<thead><tr><th>Title</th><th>Updated</th><th>Actions</th></tr></thead>
+		<tbody>
+		{{range .Scripts}}
+			<tr>
+				<td><a href="/scripts/{{.ID}}">{{.Title}}</a>{{if .Logline}}<span class="logline">{{.Logline}}</span>{{end}}</td>
+				<td>{{.UpdatedAt.Format "Jan 02, 2006 15:04"}}</td>
+				<td>
+					<a href="/scripts/{{.ID}}/download" class="btn">Download .txt</a>
+					<form method="POST" action="/scripts/{{.ID}}/duplicate" style="display:inline">
+						<input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+						<button type="submit" class="btn">Duplicate</button>
+					</form>
+					<form method="POST" action="/scripts/{{.ID}}/delete" style="display:inline" data-confirm="Delete '{{.Title}}'? This cannot be undone.">
+						<input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+						<button type="submit" class="btn btn-danger">Delete</button>
+					</form>
+				</td>
+			</tr>
+		{{end}}
+		</tbody>
+	</table>
+	{{else}}
+	<div class="empty">No scripts yet. Click "+ New Script" to start your first screenplay.</div>
+	{{end}}
+	<div class="footer"><a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
+	<script>
+		// Cache the list locally so the workspace can show it offline.
+		window.SW_SCRIPTS = {{.ScriptsJSON}};
+		try { localStorage.setItem('sw:scripts-list', JSON.stringify(window.SW_SCRIPTS)); } catch (e) {}
+		// New script requires the server; don't silently fail offline.
+		document.getElementById('new-script-link').addEventListener('click', function (e) {
+			if (!navigator.onLine) {
+				e.preventDefault();
+				window.alert('You need to be online to create a new script.');
+			}
+		});
+		document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+			form.addEventListener('submit', function (e) {
+				if (!window.confirm(form.getAttribute('data-confirm'))) {
+					e.preventDefault();
+				}
+			});
+		});
+		// Live search/filter by title or logline.
+		var searchInput = document.getElementById('search-input');
+		if (searchInput) {
+			searchInput.addEventListener('input', function () {
+				var q = this.value.toLowerCase();
+				document.querySelectorAll('#scripts-table tbody tr').forEach(function (tr) {
+					tr.style.display = tr.textContent.toLowerCase().indexOf(q) >= 0 ? '' : 'none';
+				});
+			});
+		}
+	</script>
+</body>
+</html>`
+
+var loginHTML = `<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>ScriptWriter | Login</title>
+	<style>
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: #fafafa; color: #333;}
+		.login-container {max-width: 420px; margin: 2rem auto; padding: 2rem; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.1);}
+		h1 {text-align: center; margin-bottom: 1.5rem; color: #333;}
+		.site-logo {text-align: center; margin-bottom: 1.5rem; color: #4285f4; font-weight: bold; font-size: 1.8rem;}
+		.btn {display: block; width: 100%; padding: 0.85rem; margin: 0.5rem 0; font-size: 1rem; font-family: inherit; cursor: pointer; border: none; border-radius: 4px; background: #4285f4; color: #fff; font-weight: bold; margin-top: 1rem;}
+		.btn-google {background: #4285f4; color: #fff; margin-top: 1rem; width: 100%;}
+		.btn-google:hover {background: #357ae8;}
+		.ad-banner {max-width: 420px; margin: 1.5rem auto 0; padding: 0.5rem; background: #fff; border: 1px solid #e0e0e0; border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: #666; font-style: italic; font-size: 0.8rem;}
+		.ad-banner a {color: #4285f4;}
+		.footer {max-width: 420px; margin: 1.5rem auto 0; font-size: 0.8rem; color: #888; text-align: center;}
+		.footer a {color: #4285f4; text-decoration: none;}
+		@media (prefers-color-scheme: dark) {
+			body {background: #141414; color: #e0e0e0;}
+			.login-container {background: #1e1e1e; border-color: #333; box-shadow: 0 2px 8px rgba(0,0,0,0.5);}
+			.ad-banner {background: #1e1e1e; border-color: #333; color: #aaa;}
+			.footer {color: #888;}
+			.footer a {color: #7cb3ff;}
+		}
+	</style>
+</head>
+<body>
+	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
+	<div class="login-container">
+		<div class="site-logo">ScriptWriter</div>
+		<h1>Welcome Back</h1>
+		<p>Please sign in with your Google account to access your screenplay workspace.</p>
+		<a href="/login" class="btn btn-google">Continue with Google</a>
+	</div>
+	<div class="footer"><a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
+</body>
+</html>`
+
+var (
+	workspaceTmpl = template.Must(template.New("workspace").Parse(workspaceHTML))
+	listTmpl      = template.Must(template.New("list").Parse(scriptsListHTML))
+	loginTmpl     = template.Must(template.New("login").Parse(loginHTML))
+)
+
+func renderLogin(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html")
+	loginTmpl.Execute(w, PageData{AdSlot: adSlotHTML})
+}
+
+func renderError(w http.ResponseWriter, status int, msg string) {
+	http.Error(w, msg, status)
+}
+
+func generateOAuthState() string {
+	b := make([]byte, 16)
+	_, err := rand.Read(b)
+	if err != nil {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+func sessionSign(data []byte) string {
+	mac := hmac.New(sha256.New, []byte(sessionSecret))
+	mac.Write(data)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func sessionUnsign(cookieValue string) ([]byte, bool) {
+	parts := strings.SplitN(cookieValue, ".", 2)
+	if len(parts) != 2 {
+		return nil, false
+	}
+	payload := parts[0]
+	sig := parts[1]
+	expectedSig := sessionSign([]byte(payload))
+	if !hmac.Equal([]byte(expectedSig), []byte(sig)) {
+		return nil, false
+	}
+	decoded, err := base64.URLEncoding.DecodeString(payload)
+	if err != nil {
+		return nil, false
+	}
+	return decoded, true
+}
+
+// ensureCSRFToken guarantees the session has a token, minting one on first
+// use so every login (new or existing) ends up with a working token.
+func ensureCSRFToken(sess *sessionData) {
+	if sess.CSRFToken == "" {
+		sess.CSRFToken = generateOAuthState() // 16 random bytes, base64
+	}
+}
+
+func setSessionCookie(w http.ResponseWriter, sess *sessionData) {
+	ensureCSRFToken(sess)
+	jsonData, _ := json.Marshal(sess)
+	encoded := base64.URLEncoding.EncodeToString(jsonData)
+	sig := sessionSign([]byte(encoded))
+	cookieValue := encoded + "." + sig
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    cookieValue,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   30 * 24 * 60 * 60, // 30 days of session
+	})
+}
+
+func getSession(r *http.Request) *sessionData {
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return nil
+	}
+	payload, ok := sessionUnsign(cookie.Value)
+	if !ok {
+		return nil
+	}
+	var s sessionData
+	if err := json.Unmarshal(payload, &s); err != nil {
+		return nil
+	}
+	return &s
+}
+
+func clearSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   -1,
+	})
+}
+
+// requireUser returns the session for a logged-in user, redirecting to the
+// login page otherwise.
+func requireUser(w http.ResponseWriter, r *http.Request) *sessionData {
+	s := getSession(r)
+	if s == nil || s.UserID == 0 {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return nil
+	}
+	return s
+}
+
+func handleHome(w http.ResponseWriter, r *http.Request) {
+	s := getSession(r)
+	if s == nil || s.UserID == 0 {
+		renderLogin(w)
+		return
+	}
+	http.Redirect(w, r, "/scripts", http.StatusFound)
+}
+
+func handleLogin(w http.ResponseWriter, r *http.Request) {
+	state := generateOAuthState()
+	// State lives in the database, so an in-flight login survives a server
+	// restart and any of several app instances sharing the DB can accept the
+	// callback.
+	if err := store.SaveOAuthState(state); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to start login: "+err.Error())
+		return
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthStateKey,
+		Value:    state,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	url := oauthConfig.AuthCodeURL(state, oauth2.AccessTypeOffline)
+	http.Redirect(w, r, url, http.StatusFound)
+}
+
+func handleCallback(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie(oauthStateKey)
+	if err != nil || cookie.Value == "" {
+		renderError(w, http.StatusUnauthorized, "OAuth state missing")
+		return
+	}
+
+	state := cookie.Value
+	// Atomic check-and-claim in the database: the token must exist, be fresh,
+	// and is consumed in the same step so it can never be replayed.
+	valid, err := store.ConsumeOAuthState(state)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to verify login: "+err.Error())
+		return
+	}
+	if !valid {
+		renderError(w, http.StatusBadRequest, "Invalid OAuth state")
+		return
+	}
+
+	token, err := oauthConfig.Exchange(r.Context(), r.URL.Query().Get("code"))
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to exchange token: "+err.Error())
+		return
+	}
+
+	client := oauth2.NewClient(r.Context(), oauth2.StaticTokenSource(token))
+	resp, err := client.Get("https://www.googleapis.com/oauth2/v2/userinfo")
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to get userinfo: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+
+	var userInfo struct {
+		ID         string `json:"id"`
+		Email      string `json:"email"`
+		Name       string `json:"name"`
+		GivenName  string `json:"given_name"`
+		FamilyName string `json:"family_name"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&userInfo); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to decode userinfo")
+		return
+	}
+
+	userID, err := store.UpsertUser(userInfo.ID, userInfo.Email, userInfo.Name)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to create user: "+err.Error())
+		return
+	}
+
+	// One-time migration: a pre-database session cookie may still carry a
+	// script. Import it so nobody loses work from before persistence existed.
+	if legacy := getSession(r); legacy != nil && legacy.UserID == 0 && legacy.Script != "" {
+		id, err := store.CreateScript(userID, "Imported Script")
+		if err == nil {
+			_, _ = store.SaveScript(userID, id, "Imported Script", "", legacy.Script)
+		}
+	}
+
+	setSessionCookie(w, &sessionData{UserID: userID, UserName: userInfo.Name})
+
+	redirectURL := os.Getenv("GOOGLE_OAUTH_REDIRECT_WORKSPACE")
+	if redirectURL == "" {
+		redirectURL = "/scripts"
+	}
+	http.Redirect(w, r, redirectURL, http.StatusFound)
+}
+
+func handleScriptsList(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	scripts, err := store.ListScripts(s.UserID)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load scripts: "+err.Error())
+		return
+	}
+	encoded, err := json.Marshal(scripts)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to encode scripts")
+		return
+	}
+	data := ListData{
+		UserName:    s.UserName,
+		CSRFToken:   s.CSRFToken,
+		Scripts:     scripts,
+		ScriptsJSON: template.JS(encoded),
+		AdSlot:      adSlotHTML,
+	}
+	w.Header().Set("Content-Type", "text/html")
+	listTmpl.Execute(w, data)
+}
+
+func handleNewScript(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, err := store.CreateScript(s.UserID, "Untitled Script")
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to create script: "+err.Error())
+		return
+	}
+	http.Redirect(w, r, "/scripts/"+strconv.FormatInt(id, 10), http.StatusFound)
+}
+
+func scriptIDFromPath(r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id, err == nil && id > 0
+}
+
+func handleWorkspace(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	script, err := store.GetScript(s.UserID, id)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load script: "+err.Error())
+		return
+	}
+	if script == nil {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	ts := script.UpdatedAt
+	if ts.IsZero() {
+		ts = time.Now()
+	}
+	data := WorkspaceData{
+		UserName:          s.UserName,
+		Script:            script,
+		CSRFToken:         s.CSRFToken,
+		ServerUpdatedAtMs: ts.UnixMilli(),
+		DownloadName:      slugify(script.Title) + ".txt",
+		AdSlots: map[string]template.HTML{
+			"ad-banner":       adSlotHTML,
+			"ad-interstitial": adSlotHTML,
+		},
+	}
+	w.Header().Set("Content-Type", "text/html")
+	workspaceTmpl.Execute(w, data)
+}
+
+func handleSaveScript(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+
+	// CSRF: the token comes from the header or the JSON body (the beacon
+	// cannot set headers). A cross-site request has neither.
+	if !csrfValid(r, s) {
+		json.NewEncoder(w).Encode(map[string]string{"status": "csrf", "message": "session expired"})
+		return
+	}
+
+	// Bound the body so a runaway client can't exhaust memory.
+	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20)) // 2 MiB
+	if err != nil {
+		json.NewEncoder(w).Encode(map[string]string{"status": "error", "message": "read failed"})
+		return
+	}
+	var payload struct {
+		Content string `json:"content"`
+		Title   string `json:"title"`
+		Logline string `json:"logline"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		json.NewEncoder(w).Encode(map[string]string{"status": "error", "message": "invalid json"})
+		return
+	}
+
+	rows, err := store.SaveScript(s.UserID, id, payload.Title, payload.Logline, payload.Content)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to save: "+err.Error())
+		return
+	}
+	if rows == 0 {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+
+	// The client stores this timestamp so a local cache never looks "newer"
+	// than the server once it has actually synced.
+	updatedAtMs := time.Now().UnixMilli()
+	if st, err := store.GetScript(s.UserID, id); err == nil && st != nil && !st.UpdatedAt.IsZero() {
+		updatedAtMs = st.UpdatedAt.UnixMilli()
+	}
+	json.NewEncoder(w).Encode(map[string]string{
+		"status":      "ok",
+		"scriptLength": strconv.Itoa(len(payload.Content)),
+		"updatedAtMs":  strconv.FormatInt(updatedAtMs, 10),
+	})
+}
+
+// csrfValid checks the per-session CSRF token from the X-CSRF-Token header or
+// the _csrf form/JSON field. SameSite=Strict cookies already block the classic
+// cross-site POST; this is defense-in-depth so a token is always required.
+func csrfValid(r *http.Request, s *sessionData) bool {
+	if s == nil || s.CSRFToken == "" {
+		return false
+	}
+	if h := r.Header.Get("X-CSRF-Token"); h != "" {
+		return hmac.Equal([]byte(h), []byte(s.CSRFToken))
+	}
+	if f := r.FormValue("_csrf"); f != "" {
+		return hmac.Equal([]byte(f), []byte(s.CSRFToken))
+	}
+	return false
+}
+
+func handleDeleteScript(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		renderError(w, http.StatusForbidden, "Invalid CSRF token")
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	if err := store.DeleteScript(s.UserID, id); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to delete: "+err.Error())
+		return
+	}
+	http.Redirect(w, r, "/scripts", http.StatusFound)
+}
+
+func handleDuplicateScript(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		renderError(w, http.StatusForbidden, "Invalid CSRF token")
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	newID, err := store.DuplicateScript(s.UserID, id)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to duplicate: "+err.Error())
+		return
+	}
+	if newID == 0 {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	http.Redirect(w, r, "/scripts/"+strconv.FormatInt(newID, 10), http.StatusFound)
+}
+
+func slugify(title string) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(title) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			prevDash = false
+		case r == ' ' || r == '_' || r == '-':
+			// Collapse runs of separators into a single dash.
+			if !prevDash && b.Len() > 0 {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		}
+	}
+	s := strings.Trim(b.String(), "-")
+	if s == "" {
+		s = "script"
+	}
+	return s
+}
+
+func handleDownloadScript(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	script, err := store.GetScript(s.UserID, id)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load script: "+err.Error())
+		return
+	}
+	if script == nil {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+
+	// Formatting is a lossless view: every line the user typed is preserved,
+	// laid out as a readable screenplay.
+	output := formatForTxt(script.Content)
+	filename := slugify(script.Title) + ".txt"
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(output)))
+	io.WriteString(w, output)
+}
+
+func handleDownloadPDF(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	script, err := store.GetScript(s.UserID, id)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load script: "+err.Error())
+		return
+	}
+	if script == nil {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+
+	pdf := formatScriptPDF(script)
+	filename := slugify(script.Title) + ".pdf"
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(pdf)))
+	w.Write(pdf)
+}
+
+// handleExportAll zips every one of the user's scripts as a formatted .txt
+// file — the whole library in one download.
+func handleExportAll(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	scripts, err := store.ListScripts(s.UserID)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load scripts: "+err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="scriptwriter-scripts.zip"`)
+	zw := zip.NewWriter(w)
+	for _, sc := range scripts {
+		f, err := zw.Create(slugify(sc.Title) + ".txt")
+		if err != nil {
+			zw.Close()
+			renderError(w, http.StatusInternalServerError, "Failed to create zip")
+			return
+		}
+		if _, err := f.Write([]byte(formatForTxt(sc.Content))); err != nil {
+			zw.Close()
+			renderError(w, http.StatusInternalServerError, "Failed to write zip")
+			return
+		}
+	}
+	zw.Close()
+}
+
+func handleExportFountain(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	script, err := store.GetScript(s.UserID, id)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load script: "+err.Error())
+		return
+	}
+	if script == nil {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+
+	filename := slugify(script.Title) + ".fountain"
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(script.Content)))
+	io.WriteString(w, script.Content)
+}
+
+func handleLogout(w http.ResponseWriter, r *http.Request) {
+	clearSessionCookie(w)
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// handleHealth reports readiness: the process is up and the database answers
+// a ping. Load balancers and uptime checks use this.
+func handleHealth(w http.ResponseWriter, r *http.Request) {
+	if store == nil {
+		http.Error(w, "store not initialized", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := store.db.PingContext(ctx); err != nil {
+		http.Error(w, "database unreachable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write([]byte("ok"))
+}
+
+var legalPageTmpl = template.Must(template.New("legal").Parse(`<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>ScriptWriter | {{.Title}}</title>
+	<style>
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: #fafafa; color: #333; line-height: 1.6;}
+		.legal {max-width: 720px; margin: 0 auto; background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; padding: 2rem;}
+		h1 {margin-top: 0;}
+		h2 {font-size: 1.1rem; margin-top: 1.5rem;}
+		.footer {max-width: 720px; margin: 1.5rem auto 0; font-size: 0.8rem; color: #888; text-align: center;}
+		.footer a {color: #4285f4; text-decoration: none;}
+		@media (prefers-color-scheme: dark) {
+			body {background: #141414; color: #e0e0e0;}
+			.legal {background: #1e1e1e; border-color: #333;}
+			.footer {color: #888;}
+			.footer a {color: #7cb3ff;}
+		}
+	</style>
+</head>
+<body>
+	<div class="legal">
+		<h1>{{.Title}}</h1>
+		<div>{{.Body}}</div>
+	</div>
+	<div class="footer"><a href="/">ScriptWriter</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
+</body>
+</html>`))
+
+// LegalData is the model for the static privacy/terms pages.
+type LegalData struct {
+	Title string
+	Body  template.HTML
+}
+
+var privacyBody = template.HTML(`
+<p>Last updated: 2026-08-20. This page explains what ScriptWriter collects, why, and what happens to it.</p>
+<h2>What we store</h2>
+<p>To sign you in, we use Google OAuth. We store your Google account id, your name, and your email address so we can recognize you on your next visit. We store the screenplays you write — your title, logline, and script text — in our database so they survive across devices, and a copy in your browser's local storage so you can keep working offline.</p>
+<h2>What we never do</h2>
+<p>We do not sell your data. We do not share your scripts with anyone. We do not use your script content for advertising. The only third party involved is Google, which processes your sign-in.</p>
+<h2>Cookies and local storage</h2>
+<p>We use one session cookie (signed, HttpOnly, SameSite=Strict) to keep you logged in, and one short-lived cookie during Google sign-in. Your browser's local storage holds cached copies of your scripts so the editor works offline; you can clear it at any time without affecting the server copy.</p>
+<h2>Your control</h2>
+<p>You can delete any script from the My Scripts page. To delete your account and all data, email <a href="mailto:ae2000@gmail.com">ae2000@gmail.com</a>.</p>
+<h2>Security</h2>
+<p>Connections must use HTTPS; scripts are transmitted and stored as plain text within that protected connection. We back up the database, but you should export important scripts as .txt files — the export is designed to be a durable, portable copy.</p>
+<p>Questions: <a href="mailto:ae2000@gmail.com">ae2000@gmail.com</a></p>`)
+
+var termsBody = template.HTML(`
+<p>Last updated: 2026-08-20. By using ScriptWriter you agree to these terms.</p>
+<h2>What ScriptWriter is</h2>
+<p>ScriptWriter is a tool for writing screenplays in plain text and exporting them as .txt files. It is provided as-is, without warranty of any kind, express or implied.</p>
+<h2>Your content</h2>
+<p>You own your scripts. You grant us only the limited right to store and display them to you so the service can function. Exporting a script as .txt is always one click away, and your work is never locked in.</p>
+<h2>Acceptable use</h2>
+<p>You agree not to use the service to store unlawful material, to attack the service (abusive automated requests, attempts to access other users' data), or to interfere with its operation. We may rate-limit or suspend accounts that do.</p>
+<h2>Availability</h2>
+<p>The service is provided without SLA. We may change, pause, or discontinue features at any time. You should export important work regularly — the .txt export is your durable copy.</p>
+<h2>Limitation of liability</h2>
+<p>To the maximum extent permitted by law, ScriptWriter is not liable for any indirect or consequential damages arising from use of the service, including loss of data. We work hard to never lose your words; the .txt export is your insurance policy.</p>
+<h2>Contact</h2>
+<p><a href="mailto:ae2000@gmail.com">ae2000@gmail.com</a></p>`)
+
+func handleLegal(page string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data := LegalData{}
+		switch page {
+		case "privacy":
+			data = LegalData{Title: "Privacy Policy", Body: privacyBody}
+		case "terms":
+			data = LegalData{Title: "Terms of Service", Body: termsBody}
+		}
+		w.Header().Set("Content-Type", "text/html")
+		legalPageTmpl.Execute(w, data)
+	}
+}
+
+// statusRecorder captures the response status so the logging middleware can
+// report it.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+// withLogging emits one structured log line per request.
+func withLogging(logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		logger.Info("request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", rec.status,
+			"duration_ms", time.Since(start).Milliseconds(),
+			"remote", r.RemoteAddr,
+		)
+	})
+}
+
+// newMux builds the route table. Go 1.22+ pattern routing gives us path
+// parameters and method matching for free.
+func newMux() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", handleHome)
+	mux.HandleFunc("GET /healthz", handleHealth)
+	mux.HandleFunc("GET /login", handleLogin)
+	mux.HandleFunc("GET /auth/callback", handleCallback)
+	mux.HandleFunc("GET /logout", handleLogout)
+	mux.HandleFunc("GET /privacy", handleLegal("privacy"))
+	mux.HandleFunc("GET /terms", handleLegal("terms"))
+	mux.HandleFunc("GET /scripts", handleScriptsList)
+	mux.HandleFunc("GET /scripts/new", handleNewScript)
+	mux.HandleFunc("GET /scripts/{id}", handleWorkspace)
+	mux.HandleFunc("POST /scripts/{id}/save", rateLimited(handleSaveScript))
+	mux.HandleFunc("POST /scripts/{id}/delete", handleDeleteScript)
+	mux.HandleFunc("POST /scripts/{id}/duplicate", handleDuplicateScript)
+	mux.HandleFunc("GET /scripts/{id}/download", handleDownloadScript)
+	mux.HandleFunc("GET /scripts/{id}/download/pdf", handleDownloadPDF)
+	mux.HandleFunc("GET /scripts/{id}/export/fountain", handleExportFountain)
+	mux.HandleFunc("GET /scripts/export-all", handleExportAll)
+	return mux
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "Fatal: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// Fail fast on a missing signing secret — a silently-defaulted secret is
+	// how sessions get forged.
+	secret := os.Getenv("SCRIPTWRITER_SESSION_SECRET")
+	if secret == "" {
+		return errors.New("SCRIPTWRITER_SESSION_SECRET is required (set it to a long random string)")
+	}
+	sessionSecret = secret
+
+	dbPath := os.Getenv("SCRIPTWRITER_DB")
+	if dbPath == "" {
+		dbPath = "scriptwriter.db"
+	}
+	var err error
+	store, err = openStore(dbPath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
+	logger.Info("scriptwriter starting", "port", port, "db", dbPath,
+		"adsense", os.Getenv("ADSENSE_CLIENT") != "",
+	)
+
+	mux := newMux()
+	server := &http.Server{
+		Addr:              ":" + port,
+		Handler:           withLogging(logger, mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

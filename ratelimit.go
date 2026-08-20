@@ -1,0 +1,77 @@
+package main
+
+import (
+	"net/http"
+	"sync"
+	"time"
+)
+
+// rateLimiter is a per-key fixed-window counter. It is intentionally
+// in-memory: good enough to stop a runaway client on a single instance
+// (documented limitation for multi-instance, where a shared store would be
+// needed). The save endpoint is the hot path; logins are cheap and unbounded.
+type rateLimiter struct {
+	mu       sync.Mutex
+	limit    int
+	window   time.Duration
+	clients  map[int64]*rateWindow
+	lastGC   time.Time
+}
+
+type rateWindow struct {
+	start time.Time
+	count int
+}
+
+func newRateLimiter(limit int, window time.Duration) *rateLimiter {
+	return &rateLimiter{
+		limit:   limit,
+		window:  window,
+		clients: make(map[int64]*rateWindow),
+		lastGC:  time.Now(),
+	}
+}
+
+// allow records one request for key and reports whether it is under the
+// limit. Stale windows are garbage-collected on each call.
+func (rl *rateLimiter) allow(key int64) bool {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+
+	now := time.Now()
+
+	// Opportunistic cleanup: drop windows that have fully expired.
+	if now.Sub(rl.lastGC) > rl.window {
+		for k, w := range rl.clients {
+			if now.Sub(w.start) > rl.window {
+				delete(rl.clients, k)
+			}
+		}
+		rl.lastGC = now
+	}
+
+	w, ok := rl.clients[key]
+	if !ok || now.Sub(w.start) >= rl.window {
+		rl.clients[key] = &rateWindow{start: now, count: 1}
+		return true
+	}
+	w.count++
+	return w.count <= rl.limit
+}
+
+// saveRateLimiter allows a generous burst of auto-saves per user per minute;
+// a human typist and even a fast auto-save loop sit far below this.
+var saveRateLimiter = newRateLimiter(120, time.Minute)
+
+// rateLimited wraps a POST handler with the save limiter, returning 429 when
+// the user exceeds the window.
+func rateLimited(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := getSession(r)
+		if s != nil && s.UserID > 0 && !saveRateLimiter.allow(s.UserID) {
+			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
+			return
+		}
+		next(w, r)
+	}
+}

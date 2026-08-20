@@ -1,0 +1,28 @@
+.PHONY: build test vet run dev backup docker
+
+build:
+	go build -o scriptwriting-app .
+
+test:
+	go test -count=1 ./...
+
+vet:
+	go vet ./...
+
+run: build
+	./scriptwriting-app
+
+# Local dev: generate a throwaway secret so `make dev` works out of the box.
+# Production must set SCRIPTWRITER_SESSION_SECRET explicitly (the app refuses
+# to start without it).
+dev:
+	SCRIPTWRITER_SESSION_SECRET="$$(openssl rand -hex 32)" \
+	SCRIPTWRITER_DB=./dev.db \
+	PORT=8080 \
+	go run .
+
+backup:
+	./scripts/backup.sh
+
+docker:
+	docker build -t scriptwriter .

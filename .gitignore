@@ -1,0 +1,22 @@
+# Runtime data
+*.db
+*.db-wal
+*.db-shm
+dev.db*
+
+# Local backups
+backups/
+
+# Build artifacts
+scriptwriting-app
+scriptwriting.app
+
+# Agent metadata
+.freebuff/
+
+# Local env
+.env
+.env.*
+
+# OS noise
+.DS_Store

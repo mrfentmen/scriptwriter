@@ -1,0 +1,615 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// testDBPath is the SQLite file used by the package-level store, so tests can
+// simulate a server restart by opening a fresh connection to the same file.
+var testDBPath string
+
+func TestMain(m *testing.M) {
+	sessionSecret = "test-secret-for-scriptwriter-tests"
+
+	dir, err := os.MkdirTemp("", "scriptwriter-test")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+
+	testDBPath = filepath.Join(dir, "test.db")
+	store, err = openStore(testDBPath)
+	if err != nil {
+		panic(err)
+	}
+	defer store.Close()
+
+	os.Exit(m.Run())
+}
+
+// authCookieWithCSRF builds a signed session cookie carrying a CSRF token and
+// returns the token so tests can prove both the happy path and the rejection
+// path.
+func authCookieWithCSRF(userID int64, name string) (*http.Cookie, string) {
+	csrf := fmt.Sprintf("test-csrf-%d", userID)
+	jsonData, _ := json.Marshal(sessionData{UserID: userID, UserName: name, CSRFToken: csrf})
+	encoded := base64.URLEncoding.EncodeToString(jsonData)
+	return &http.Cookie{
+		Name:  sessionCookieName,
+		Value: encoded + "." + sessionSign([]byte(encoded)),
+	}, csrf
+}
+
+// authCookie builds a signed session cookie for a user, matching exactly how
+// setSessionCookie signs values (signature over the base64 payload).
+func authCookie(userID int64, name string) *http.Cookie {
+	c, _ := authCookieWithCSRF(userID, name)
+	return c
+}
+
+// helper for unique users in tests
+func mustCreateUser(t *testing.T, sub, email, name string) int64 {
+	t.Helper()
+	id, err := store.UpsertUser(sub, email, name)
+	if err != nil {
+		t.Fatalf("upsert user: %v", err)
+	}
+	return id
+}
+
+// newScriptViaHandler creates a script through the real route and returns its id.
+func newScriptViaHandler(t *testing.T, cookie *http.Cookie) int64 {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/scripts/new", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("new script: expected 302, got %d", rec.Code)
+	}
+	loc := rec.Header().Get("Location")
+	var id int64
+	if _, err := fmt.Sscanf(loc, "/scripts/%d", &id); err != nil || id == 0 {
+		t.Fatalf("new script: bad redirect location %q", loc)
+	}
+	return id
+}
+
+func saveScriptViaHandler(t *testing.T, cookie *http.Cookie, csrf string, id int64, title, logline, content string) {
+	t.Helper()
+	body := fmt.Sprintf(`{"title":%q,"logline":%q,"content":%q}`, title, logline, content)
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/save", id), strings.NewReader(body))
+	req.AddCookie(cookie)
+	req.Header.Set("X-CSRF-Token", csrf)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save: expected 200, got %d (body %s)", rec.Code, rec.Body.String())
+	}
+	var resp map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp["status"] != "ok" {
+		t.Fatalf("save: unexpected response %q", rec.Body.String())
+	}
+	if resp["updatedAtMs"] == "" {
+		t.Fatalf("save: expected updatedAtMs in response %q", rec.Body.String())
+	}
+}
+
+// --- Store tests ---
+
+func TestStoreUserAndScriptCRUD(t *testing.T) {
+	userID := mustCreateUser(t, "sub-crud", "crud@example.com", "Crud User")
+
+	// Create + list
+	id, err := store.CreateScript(userID, "First Draft")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	scripts, err := store.ListScripts(userID)
+	if err != nil || len(scripts) != 1 {
+		t.Fatalf("list: got %d scripts, err %v", len(scripts), err)
+	}
+
+	// Save + read back (title, logline, content)
+	if _, err := store.SaveScript(userID, id, "Renamed", "A logline here.", "INT. ROOM - DAY\nHI\nHello"); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	got, err := store.GetScript(userID, id)
+	if err != nil || got == nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Title != "Renamed" || got.Logline != "A logline here." || !strings.Contains(got.Content, "Hello") {
+		t.Errorf("read-back mismatch: title=%q logline=%q content=%q", got.Title, got.Logline, got.Content)
+	}
+
+	// Duplicate copies title, logline, and content
+	dupID, err := store.DuplicateScript(userID, id)
+	if err != nil || dupID == 0 {
+		t.Fatalf("duplicate: %v", err)
+	}
+	dup, err := store.GetScript(userID, dupID)
+	if err != nil || dup == nil {
+		t.Fatalf("get duplicate: %v", err)
+	}
+	if dup.Title != "Renamed (Copy)" || dup.Logline != "A logline here." || !strings.Contains(dup.Content, "Hello") {
+		t.Errorf("duplicate mismatch: title=%q logline=%q", dup.Title, dup.Logline)
+	}
+
+	// Ownership: another user cannot see, modify, or duplicate it
+	other := mustCreateUser(t, "sub-other", "other@example.com", "Other")
+	if got, _ := store.GetScript(other, id); got != nil {
+		t.Error("other user could read the script")
+	}
+	if n, _ := store.SaveScript(other, id, "x", "", "y"); n != 0 {
+		t.Error("other user could modify the script")
+	}
+	if dupID, _ := store.DuplicateScript(other, id); dupID != 0 {
+		t.Error("other user could duplicate the script")
+	}
+
+	// Delete
+	if err := store.DeleteScript(userID, id); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if got, _ := store.GetScript(userID, id); got != nil {
+		t.Error("script still present after delete")
+	}
+}
+
+// --- Formatter tests ---
+
+// The core contract: exporting must never lose a line of the user's text.
+func TestFormatForTxtIsLossless(t *testing.T) {
+	cases := []string{
+		"",
+		"INT. KITCHEN - DAY\nJOHN\nHello there.",
+		"FADE IN:\n\nINT. OFFICE - DAY\n\nJANE (whispering)\nKeep it down.\n\nEXT. STREET - NIGHT\n\nCUT TO:\n\nINT. CAR - DAY\n\nA long action description\nwith multiple lines\nand no dialogue.",
+		"JOHN\nDialogue with no scene heading",
+		"INT. A - DAY\nALICE\nHi\nBOB\nHello\n\nSome action.\n\nFADE OUT.",
+		"  INT. ROOM - DAY  \n  CHARLIE  \n  Spaced out lines  \n",
+	}
+
+	for _, input := range cases {
+		output := formatForTxt(input)
+		for _, line := range strings.Split(input, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			if !strings.Contains(output, trimmed) {
+				t.Errorf("line lost in export:\ninput:  %q\noutput: %q", trimmed, output)
+			}
+		}
+	}
+}
+
+func TestFormatForTxtLayout(t *testing.T) {
+	out := formatForTxt("INT. KITCHEN - DAY\nJOHN\nHello there.\n(beat)\nEXT. STREET - NIGHT\nCUT TO:")
+
+	if !strings.Contains(out, "INT. KITCHEN - DAY") {
+		t.Error("scene heading missing")
+	}
+	if !strings.Contains(out, strings.Repeat(" ", len(charIndent))+"JOHN") {
+		t.Errorf("character cue not indented:\n%s", out)
+	}
+	if !strings.Contains(out, dialogueIndent+"Hello there.") {
+		t.Errorf("dialogue not indented:\n%s", out)
+	}
+	if !strings.Contains(out, parenIndent+"(beat)") {
+		t.Errorf("parenthetical not indented:\n%s", out)
+	}
+	if !strings.Contains(out, "CUT TO:") {
+		t.Error("transition missing")
+	}
+}
+
+// --- PDF export tests ---
+
+func TestFormatScriptPDF(t *testing.T) {
+	script := &Script{Title: "My Movie", Content: "INT. KITCHEN - DAY\nJOHN\nHello there.\nEXT. STREET - NIGHT\nA car drives by."}
+	pdf := formatScriptPDF(script)
+
+	if !strings.HasPrefix(string(pdf), "%PDF-1.4") {
+		t.Error("pdf missing %PDF header")
+	}
+	if !strings.HasSuffix(string(pdf), "%%EOF\n") {
+		t.Error("pdf missing EOF trailer")
+	}
+	// Content is uncompressed, so the script text must be present literally.
+	for _, want := range []string{"MY MOVIE", "INT. KITCHEN - DAY", "Hello there.", "A car drives by."} {
+		if !strings.Contains(string(pdf), want) {
+			t.Errorf("pdf missing %q", want)
+		}
+	}
+	// A long script spans multiple pages.
+	long := &Script{Title: "Long", Content: strings.Repeat("INT. A - DAY\nJOHN\nHello there.\n\n", 60)}
+	pdf2 := formatScriptPDF(long)
+	pages := strings.Count(string(pdf2), "/Type /Page /Parent")
+	if pages < 2 {
+		t.Errorf("long script should span multiple pages, got %d", pages)
+	}
+}
+
+// --- Handler tests ---
+
+func TestAuthGuardRedirects(t *testing.T) {
+	// Not logged in: /scripts redirects to login
+	req := httptest.NewRequest(http.MethodGet, "/scripts", nil)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Errorf("expected redirect to /, got %d -> %s", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Not logged in: save is rejected
+	req = httptest.NewRequest(http.MethodPost, "/scripts/1/save", strings.NewReader(`{"content":"x"}`))
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Errorf("unauth save: expected redirect, got %d", rec.Code)
+	}
+}
+
+func TestOAuthStateValidation(t *testing.T) {
+	mux := newMux()
+
+	// Login sets a state cookie and stores state server-side
+	req1 := httptest.NewRequest(http.MethodGet, "/login", nil)
+	rec1 := httptest.NewRecorder()
+	mux.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusFound {
+		t.Fatalf("login: expected 302, got %d", rec1.Code)
+	}
+	var stateCookie *http.Cookie
+	for _, c := range rec1.Result().Cookies() {
+		if c.Name == oauthStateKey {
+			stateCookie = c
+		}
+	}
+	if stateCookie == nil || len(stateCookie.Value) < 10 {
+		t.Fatal("no oauth state cookie received")
+	}
+
+	// Callback without state cookie -> 401
+	req2 := httptest.NewRequest(http.MethodGet, "/auth/callback?code=test", nil)
+	rec2 := httptest.NewRecorder()
+	mux.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusUnauthorized {
+		t.Errorf("callback without state: expected 401, got %d", rec2.Code)
+	}
+
+	// Callback with an unknown state value -> 400
+	req3 := httptest.NewRequest(http.MethodGet, "/auth/callback?code=test", nil)
+	req3.AddCookie(&http.Cookie{Name: oauthStateKey, Value: "bogus-state-value"})
+	rec3 := httptest.NewRecorder()
+	mux.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusBadRequest {
+		t.Errorf("callback with bogus state: expected 400, got %d", rec3.Code)
+	}
+}
+
+// OAuth state is stored in the database, so an in-flight login must survive
+// a server restart: a token saved through one connection is consumable from
+// a brand-new connection to the same file (and, by extension, another app
+// instance sharing the database).
+func TestOAuthStateSurvivesRestart(t *testing.T) {
+	const state = "restart-surviving-state"
+	if err := store.SaveOAuthState(state); err != nil {
+		t.Fatalf("save state: %v", err)
+	}
+
+	// Simulate a restart: a fresh Store on the same file.
+	fresh, err := openStore(testDBPath)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer fresh.Close()
+
+	ok, err := fresh.ConsumeOAuthState(state)
+	if err != nil {
+		t.Fatalf("consume state: %v", err)
+	}
+	if !ok {
+		t.Fatal("state saved before 'restart' was not consumable after")
+	}
+
+	// Consumed tokens are single-use: replay must fail.
+	if ok, _ := fresh.ConsumeOAuthState(state); ok {
+		t.Error("oauth state was consumable twice (replay accepted)")
+	}
+	// Unknown states are rejected.
+	if ok, _ := store.ConsumeOAuthState("never-saved"); ok {
+		t.Error("unknown oauth state was accepted")
+	}
+}
+
+func TestScriptLifecycleViaHandlers(t *testing.T) {
+	userID := mustCreateUser(t, "sub-lifecycle", "life@example.com", "Life User")
+	cookie, csrf := authCookieWithCSRF(userID, "Life User")
+
+	// Home redirects logged-in users to the list
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/scripts" {
+		t.Fatalf("home: expected redirect to /scripts, got %d -> %s", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// List page renders with the script and the ad slot
+	req = httptest.NewRequest(http.MethodGet, "/scripts", nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "My Scripts") {
+		t.Fatalf("list page failed: %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "contact ae2000@gmail.com") {
+		t.Errorf("list page missing ad slot contact")
+	}
+
+	// Login page carries the ad slot too
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "contact ae2000@gmail.com") {
+		t.Errorf("login page missing ad slot contact (got %d)", rec.Code)
+	}
+
+	// Create + save
+	id := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, id, "My Movie", "A guy, a kitchen, a drive.", "INT. KITCHEN - DAY\nJOHN\nHello there.\nEXT. STREET - NIGHT\nA car drives by.")
+
+	// Save without a CSRF token is rejected (defense-in-depth)
+	badBody := `{"title":"Hijacked","content":"evil"}`
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/save", id), strings.NewReader(badBody))
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	var csrfResp map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &csrfResp); err != nil || csrfResp["status"] != "csrf" {
+		t.Errorf("save without csrf: expected csrf rejection, got %q", rec.Body.String())
+	}
+
+	// Workspace renders content plus the local-cache hooks (server timestamp
+	// for reconciliation, slugged download name for the offline fallback,
+	// csrf token, logline field, formatted view)
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d", id), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Hello there.") {
+		t.Fatalf("workspace failed: %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "var serverTs = ") {
+		t.Errorf("workspace missing serverTs for local-cache reconciliation")
+	}
+	if !strings.Contains(rec.Body.String(), "my-movie.txt") {
+		t.Errorf("workspace missing downloadName for offline fallback")
+	}
+	if !strings.Contains(rec.Body.String(), csrf) {
+		t.Errorf("workspace missing csrf token")
+	}
+	if !strings.Contains(rec.Body.String(), "A guy, a kitchen, a drive.") {
+		t.Errorf("workspace missing logline")
+	}
+	if !strings.Contains(rec.Body.String(), "format-toggle") {
+		t.Errorf("workspace missing formatted view toggle")
+	}
+	// Ad slots render the placeholder creative on the workspace
+	if !strings.Contains(rec.Body.String(), "contact ae2000@gmail.com") {
+		t.Errorf("workspace missing ad slot contact")
+	}
+
+	// Download returns a .txt with every line preserved
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/download", id), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download: expected 200, got %d", rec.Code)
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename="my-movie.txt"`) {
+		t.Errorf("download filename wrong: %q", cd)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/plain") {
+		t.Errorf("download content-type wrong: %q", ct)
+	}
+	for _, line := range []string{"INT. KITCHEN - DAY", "JOHN", "Hello there.", "EXT. STREET - NIGHT", "A car drives by."} {
+		if !strings.Contains(rec.Body.String(), line) {
+			t.Errorf("downloaded text missing %q", line)
+		}
+	}
+
+	// Fountain export returns the raw text
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/export/fountain", id), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "JOHN\nHello there.") {
+		t.Fatalf("fountain export failed: %d", rec.Code)
+	}
+
+	// Ownership: another user gets 404 everywhere
+	other := mustCreateUser(t, "sub-evil", "evil@example.com", "Evil")
+	evilCookie := authCookie(other, "Evil")
+	for _, path := range []string{
+		fmt.Sprintf("/scripts/%d", id),
+		fmt.Sprintf("/scripts/%d/download", id),
+	} {
+		req = httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(evilCookie)
+		rec = httptest.NewRecorder()
+		newMux().ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("ownership: %s should 404 for other user, got %d", path, rec.Code)
+		}
+	}
+
+	// Duplicate through the handler: 302 to the new script
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/duplicate", id), strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("duplicate: expected 302, got %d", rec.Code)
+	}
+	dupLoc := rec.Header().Get("Location")
+	var dupID int64
+	if _, err := fmt.Sscanf(dupLoc, "/scripts/%d", &dupID); err != nil || dupID == id {
+		t.Fatalf("duplicate: bad redirect %q", dupLoc)
+	}
+
+	// Delete, then the workspace 404s
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/scripts/%d/delete", id), strings.NewReader("_csrf="+csrf))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("delete: expected 302, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d", id), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("workspace after delete: expected 404, got %d", rec.Code)
+	}
+}
+
+func TestExportAllAndPDFRoutes(t *testing.T) {
+	userID := mustCreateUser(t, "sub-export", "export@example.com", "Export User")
+	cookie, csrf := authCookieWithCSRF(userID, "Export User")
+
+	// Two scripts
+	idA := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, idA, "Alpha", "", "INT. ALPHA - DAY\nJOHN\nAlpha dialogue.")
+	idB := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, idB, "Beta", "", "EXT. BETA - NIGHT\nJANE\nBeta dialogue.")
+
+	// Export-all returns a zip with one formatted .txt per script
+	req := httptest.NewRequest(http.MethodGet, "/scripts/export-all", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export-all: expected 200, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/zip") {
+		t.Errorf("export-all content-type wrong: %q", ct)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatalf("export-all is not a valid zip: %v", err)
+	}
+	if len(zr.File) != 2 {
+		t.Fatalf("expected 2 entries in zip, got %d", len(zr.File))
+	}
+	all := ""
+	for _, f := range zr.File {
+		rc, _ := f.Open()
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		all += string(b)
+	}
+	for _, want := range []string{"INT. ALPHA - DAY", "Alpha dialogue.", "EXT. BETA - NIGHT", "Beta dialogue."} {
+		if !strings.Contains(all, want) {
+			t.Errorf("export-all zip missing %q", want)
+		}
+	}
+
+	// PDF route serves a valid PDF
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/download/pdf", idA), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pdf route: expected 200, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/pdf") {
+		t.Errorf("pdf content-type wrong: %q", ct)
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename="alpha.pdf"`) {
+		t.Errorf("pdf filename wrong: %q", cd)
+	}
+	if !strings.HasPrefix(rec.Body.String(), "%PDF-") || !strings.HasSuffix(rec.Body.String(), "%%EOF\n") {
+		t.Errorf("pdf route did not return a PDF")
+	}
+}
+
+func TestHealthAndLegalPages(t *testing.T) {
+	mux := newMux()
+
+	// healthz reports the DB is reachable
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != "ok" {
+		t.Errorf("healthz: expected 200 ok, got %d %q", rec.Code, rec.Body.String())
+	}
+
+	// privacy and terms are public pages
+	for _, path := range []string{"/privacy", "/terms"} {
+		req = httptest.NewRequest(http.MethodGet, path, nil)
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: expected 200, got %d", path, rec.Code)
+		}
+	}
+}
+
+func TestRateLimiter(t *testing.T) {
+	rl := newRateLimiter(3, time.Minute)
+	for i := 0; i < 3; i++ {
+		if !rl.allow(42) {
+			t.Fatalf("request %d should be allowed", i)
+		}
+	}
+	if rl.allow(42) {
+		t.Error("4th request should be limited")
+	}
+	if !rl.allow(43) {
+		t.Error("a different user should be unaffected")
+	}
+
+	// A fresh window resets the budget.
+	rl2 := newRateLimiter(1, time.Millisecond)
+	if !rl2.allow(1) {
+		t.Error("first request should be allowed")
+	}
+	time.Sleep(2 * time.Millisecond)
+	if !rl2.allow(1) {
+		t.Error("a new window should allow again")
+	}
+}
+
+func TestSlugify(t *testing.T) {
+	cases := map[string]string{
+		"My Movie":         "my-movie",
+		"  Spaces  Around ": "spaces-around",
+		"Ünïcödé Tïtle":    "ncd-ttle", // non-ascii dropped, still a safe filename
+		"123":              "123",
+		"":                 "script",
+		"---":              "script",
+	}
+	for in, want := range cases {
+		if got := slugify(in); got != want {
+			t.Errorf("slugify(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
