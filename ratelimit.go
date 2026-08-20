@@ -4,6 +4,7 @@ import (
 	"hash/fnv"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,32 @@ func (rl *rateLimiter) allow(key int64) bool {
 	return w.count <= rl.limit
 }
 
+// remaining reports how many requests are left for key in the current
+// window. If the key has no window (fresh or expired) it returns the full
+// limit; if the caller was just rejected, the budget is 0. It takes the
+// observed outcome of this request so callers don't double-count.
+func (rl *rateLimiter) remaining(key int64, justAllowed bool) int {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	w, ok := rl.clients[key]
+	if !ok || nowExpired(w, rl.window) {
+		return rl.limit
+	}
+	rem := rl.limit - w.count
+	if !justAllowed {
+		rem = 0
+	}
+	if rem < 0 {
+		rem = 0
+	}
+	return rem
+}
+
+// nowExpired reports whether a window has rolled past its end.
+func nowExpired(w *rateWindow, window time.Duration) bool {
+	return time.Since(w.start) >= window
+}
+
 // saveRateLimiter allows a generous burst of auto-saves per user per minute;
 // a human typist and even a fast auto-save loop sit far below this.
 var saveRateLimiter = newRateLimiter(120, time.Minute)
@@ -76,12 +103,20 @@ var shareRateLimiter = newRateLimiter(60, time.Minute)
 // but a scripted flood is not.
 var loginRateLimiter = newRateLimiter(30, time.Minute)
 
+// writeRateHeaders tells the client how much budget it has left in the
+// current window, so a UI (or script) can back off before hitting 429.
+func writeRateHeaders(w http.ResponseWriter, limit int, remaining int) {
+	w.Header().Set("X-RateLimit-Limit", strconv.Itoa(limit))
+	w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+}
+
 // rateLimited wraps a POST handler with the save limiter, returning 429 when
 // the user exceeds the window.
 func rateLimited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s := getSession(r)
 		if s != nil && s.UserID > 0 && !saveRateLimiter.allow(s.UserID) {
+			writeRateHeaders(w, saveRateLimiter.limit, 0)
 			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
 			return
 		}
@@ -118,7 +153,9 @@ func ipKey(r *http.Request) int64 {
 // single-instance design.
 func limitShare(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !shareRateLimiter.allow(ipKey(r)) {
+		allowed := shareRateLimiter.allow(ipKey(r))
+		writeRateHeaders(w, shareRateLimiter.limit, shareRateLimiter.remaining(ipKey(r), allowed))
+		if !allowed {
 			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
 			return
 		}
@@ -129,7 +166,9 @@ func limitShare(next http.HandlerFunc) http.HandlerFunc {
 // limitLogin wraps the OAuth endpoints with a per-IP limiter.
 func limitLogin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !loginRateLimiter.allow(ipKey(r)) {
+		allowed := loginRateLimiter.allow(ipKey(r))
+		writeRateHeaders(w, loginRateLimiter.limit, loginRateLimiter.remaining(ipKey(r), allowed))
+		if !allowed {
 			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
 			return
 		}

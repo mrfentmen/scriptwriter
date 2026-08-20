@@ -286,6 +286,23 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
 8r. **Share links carry the same export surface as the owner view.**
     `/share/{token}/download/pdf` reuses `formatScriptPDF`, so a recipient
     of a share link gets the same PDF the author would.
+8s. **SQLite waits for the write lock.** The DSN appends
+    `?_pragma=busy_timeout(5000)` so overlapping writers (autosave + history
+    snapshot + backup) block up to 5 s rather than failing with
+    SQLITE_BUSY. Verified by a 12-goroutine concurrent-write test.
+8t. **Rate limiters advertise their budget.** Every limited endpoint sets
+    `X-RateLimit-Limit` / `X-RateLimit-Remaining` so clients can back off
+    before the 429 — cheap, standard, and testable.
+8u. **Every request has an id.** `withRequestID` stamps `X-Request-Id`
+    (honoring a trusted proxy's id, else generating one) and the access log
+    echoes it — a user-reported error can be correlated across layers.
+8v. **OAuth failures are user-facing.** Google's `?error=` (access_denied
+    etc.) renders a branded 401 before any state/code handling, instead of
+    a confusing exchange failure.
+8w. **Docker ships a health probe.** The image's HEALTHCHECK curls
+    `/healthz` (DB-reachable check), so orchestrators get liveness and
+    readiness from one endpoint; `make check` is the local build+vet+test
+    gate.
 9. **Ads behind an env flag.** `ADSENSE_CLIENT` set → real AdSense auto-ad
    tags in every slot; unset → the "your ad here" placeholder. The user
    supplies real ad unit ids.
@@ -304,6 +321,9 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
   encode them; the .txt export is the canonical copy).
 - The share and save rate limiters are in-memory, so they are per-instance;
   a multi-replica deploy would need a shared limiter (Phase 3 item).
+- Request ids honor an inbound `X-Request-Id` from any client; behind a
+  proxy that doesn't strip/rewrite the header, a caller-supplied id wins.
+  Fine for correlation; not an auth boundary.
 - The stats scene/character detection is heuristic (mirrors the export
   classifier) — a line that looks like an all-caps cue will be counted as a
   character even if the writer intended action text.

@@ -110,7 +110,9 @@ Put all env vars in `/etc/scriptwriter.env` (`KEY=value` lines, no
 ### Health check
 
 `GET /healthz` returns `200 ok` only when the database is reachable. Point
-your uptime monitor or load balancer at it.
+your uptime monitor or load balancer at it. The Docker image ships a
+`HEALTHCHECK` that curls `/healthz`, so orchestrators get liveness and
+readiness from one probe.
 
 ### Uptime monitoring (free)
 

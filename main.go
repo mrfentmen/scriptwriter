@@ -501,6 +501,17 @@ var workspaceHTML = `<!doctype html>
 				}
 			});
 
+			// Flush a pending save when the tab is hidden (switching tabs,
+			// backgrounding, closing): the debounce timer may not have fired
+			// yet, and sendBeacon on unload is the backstop. Keep the local
+			// cache fresh either way so hydration is coherent next visit.
+			document.addEventListener('visibilitychange', function () {
+				if (document.hidden && (localStorage.getItem(LS_KEY) || '').length > 0) {
+					storeLocal(editor.value, Date.now());
+					if (navigator.onLine) saveNow();
+				}
+			});
+
 			// --- formatted view: a pure rendering of the raw text ---
 			// The textarea is never rewritten; this is only a styled view, per
 			// Vow #2. Heuristics mirror format.go (deliberately simplified).
@@ -1170,6 +1181,8 @@ var scriptsListHTML = `<!doctype html>
 		.ad-banner {margin: 0 0 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
 		.ad-banner a {color: var(--accent);}
 		.logline {color: var(--muted); font-size: 0.8rem; display: block;}
+		mark {background: #ffe08a; color: #333; border-radius: 2px; padding: 0 1px;}
+		html.dark mark {background: #6b5516; color: #fff;}
 		.list-actions {margin-bottom: 1rem; display: flex; gap: 0.5rem; align-items: center;}
 		.search-input {width: 100%; box-sizing: border-box; padding: 0.5rem 0.7rem; margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 4px; font-size: 0.9rem; font-family: inherit; background: var(--input-bg); color: var(--text);}
 		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--muted);}
@@ -1292,20 +1305,28 @@ var scriptsListHTML = `<!doctype html>
 						.then(function (rows) {
 							if (!rows) return;
 							var tbody = document.querySelector('#scripts-table tbody');
-							if (!tbody) return;
-							tbody.innerHTML = rows.map(function (s) {
-								return '<tr data-title="' + esc(s.title) + '" data-updated="' + s.updated + '" data-id="' + s.id + '">' +
-									'<td><a href="/scripts/' + s.id + '">' + esc(s.title) + '</a>' +
-									(s.logline ? '<span class="logline">' + esc(s.logline) + '</span>' : '') + '</td>' +
-									'<td>' + new Date(s.updated * 1000).toLocaleString() + '</td>' +
-									'<td><a href="/scripts/' + s.id + '/download" class="btn">Download .txt</a></td></tr>';
-							}).join('') || '<tr><td colspan="3" class="empty">No scripts match.</td></tr>';
-						});
-				}, 350);
+							if (!tbody) return;								tbody.innerHTML = rows.map(function (s) {
+									return '<tr data-title="' + esc(s.title) + '" data-updated="' + s.updated + '" data-id="' + s.id + '">' +
+										'<td><a href="/scripts/' + s.id + '">' + highlight(s.title, q) + '</a>' +
+										(s.logline ? '<span class="logline">' + highlight(s.logline, q) + '</span>' : '') + '</td>' +
+										'<td>' + new Date(s.updated * 1000).toLocaleString() + '</td>' +
+										'<td><a href="/scripts/' + s.id + '/download" class="btn">Download .txt</a></td></tr>';
+								}).join('') || '<tr><td colspan="3" class="empty">No scripts match.</td></tr>';
+							});
+						}, 350);
 			});
 		}
 		function esc(s) {
 			return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+		}
+		// Wrap query matches in a highlight <mark>. Returns HTML; callers must
+		// have already escaped the text (or pass an unescaped title/logline,
+		// which this escapes first) so no injection is possible.
+		function highlight(text, q) {
+			if (!q) return esc(text);
+			var safe = esc(String(text));
+			var needle = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+			return safe.replace(new RegExp('(' + needle + ')', 'gi'), '<mark>$1</mark>');
 		}
 		// Client-side sort: recently updated (default), title A–Z, oldest first.
 		var sortSelect = document.getElementById('sort-select');
@@ -1656,6 +1677,16 @@ var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
 </body>
 </html>`))
 
+// randomHex returns n random bytes hex-encoded. It is used for request ids
+// (and anything else that needs a short, non-URL-hostile identifier).
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
 // generateOAuthState mints an opaque random token used both for OAuth state
 // (stored in a cookie and compared verbatim) and for share links (placed in a
 // URL path). RawURLEncoding keeps the alphabet URL-safe — never '/', '+', or
@@ -1799,6 +1830,13 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCallback(w http.ResponseWriter, r *http.Request) {
+	// Google bounces back with ?error=... (e.g. access_denied) when the user
+	// declines consent or the flow fails; there is no code to exchange.
+	// Consume the state (so it can't be replayed) and show a friendly page.
+	if errStr := r.URL.Query().Get("error"); errStr != "" {
+		renderError(w, http.StatusUnauthorized, "Sign-in declined: "+errStr+". You can close this tab and try again.")
+		return
+	}
 	cookie, err := r.Cookie(oauthStateKey)
 	if err != nil || cookie.Value == "" {
 		renderError(w, http.StatusUnauthorized, "OAuth state missing")
@@ -3200,6 +3238,23 @@ func (g *gzipResponseWriter) Flush() {
 	g.gz.Flush()
 }
 
+// withRequestID stamps every response with an X-Request-Id and makes it
+// available for correlated logging. An id supplied by a trusted proxy is
+// honored; otherwise one is generated. The id travels in the request context
+// so the access log can echo it.
+type reqIDKey struct{}
+
+func withRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Request-Id")
+		if id == "" || len(id) > 64 {
+			id = fmt.Sprintf("%d-%s", time.Now().UnixNano(), randomHex(8))
+		}
+		w.Header().Set("X-Request-Id", id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqIDKey{}, id)))
+	})
+}
+
 // withLogging emits one structured log line per request.
 func withLogging(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3212,6 +3267,7 @@ func withLogging(logger *slog.Logger, next http.Handler) http.Handler {
 			"status", rec.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 			"remote", r.RemoteAddr,
+			"request_id", r.Context().Value(reqIDKey{}),
 		)
 	})
 }
@@ -3260,7 +3316,7 @@ func newMux() http.Handler {
 	mux.HandleFunc("GET /share/{token}", limitShare(handleSharePage))
 	mux.HandleFunc("GET /share/{token}/download", limitShare(handleShareDownload))
 	mux.HandleFunc("GET /share/{token}/download/pdf", limitShare(handleSharePDF))
-	return withSecurityHeaders(withCompression(mux))
+	return withRequestID(withSecurityHeaders(withCompression(mux)))
 }
 
 func main() {

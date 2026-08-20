@@ -1412,6 +1412,101 @@ func TestSharePagePDF(t *testing.T) {
 	}
 }
 
+// TestRequestIDAndRateHeaders covers the X-Request-Id stamping and the
+// X-RateLimit-* headers on the login endpoint.
+func TestRequestIDAndRateHeaders(t *testing.T) {
+	mux := newMux()
+
+	// Every response carries an X-Request-Id.
+	req := httptest.NewRequest(http.MethodGet, "/privacy", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if id := rec.Header().Get("X-Request-Id"); id == "" {
+		t.Error("missing X-Request-Id on /privacy")
+	}
+
+	// An inbound id from a trusted proxy is honored.
+	req = httptest.NewRequest(http.MethodGet, "/privacy", nil)
+	req.Header.Set("X-Request-Id", "proxy-abc-123")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if id := rec.Header().Get("X-Request-Id"); id != "proxy-abc-123" {
+		t.Errorf("expected proxy id honored, got %q", id)
+	}
+
+	// The login endpoint advertises its rate budget.
+	req = httptest.NewRequest(http.MethodGet, "/login", nil)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Header().Get("X-RateLimit-Limit") != "30" {
+		t.Errorf("login limit header: expected 30, got %q", rec.Header().Get("X-RateLimit-Limit"))
+	}
+	if rec.Header().Get("X-RateLimit-Remaining") == "" {
+		t.Error("missing X-RateLimit-Remaining on /login")
+	}
+}
+
+// TestOAuthDeniedError verifies a Google error callback renders a friendly
+// page instead of trying to exchange a code that doesn't exist.
+func TestOAuthDeniedError(t *testing.T) {
+	// Mint a real state so the callback path is realistic.
+	state := generateOAuthState()
+	if err := store.SaveOAuthState(state); err != nil {
+		t.Fatalf("save state: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/auth/callback?error=access_denied&state="+state, nil)
+	req.AddCookie(&http.Cookie{Name: oauthStateKey, Value: state})
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("denied callback: expected 401, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "access_denied") {
+		t.Errorf("denied page should explain the error, got %s", rec.Body.String()[:120])
+	}
+}
+
+// TestBusyTimeoutConcurrentWrites proves the busy_timeout pragma lets
+// overlapping writers wait for the lock instead of failing with SQLITE_BUSY.
+func TestBusyTimeoutConcurrentWrites(t *testing.T) {
+	dir := t.TempDir()
+	st, err := openStore(filepath.Join(dir, "busy.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	uid, err := st.UpsertUser("sub-busy", "busy@example.com", "Busy")
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	// Fire overlapping writes from several goroutines; without busy_timeout
+	// the WAL single-writer lock would produce SQLITE_BUSY errors.
+	const n = 12
+	errCh := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			id, err := st.CreateScript(uid, fmt.Sprintf("Busy %d", i))
+			if err == nil {
+				_, err = st.SaveScript(uid, id, ScriptUpdate{
+					Title:   fmt.Sprintf("Busy %d", i),
+					Content: "INT. ROOM - DAY\n" + fmt.Sprint(i),
+				})
+			}
+			errCh <- err
+		}(i)
+	}
+	for i := 0; i < n; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent write %d failed: %v", i, err)
+		}
+	}
+	scripts, err := st.ListScripts(uid)
+	if err != nil || len(scripts) != n {
+		t.Errorf("expected %d scripts, got %d (err %v)", n, len(scripts), err)
+	}
+}
+
 // TestWorkspaceBatchHooks verifies the workspace page carries this batch's UI:
 // focus mode, daily word tracking, find-bar keyboard nav ids.
 func TestWorkspaceBatchHooks(t *testing.T) {

@@ -81,7 +81,12 @@ func openStore(path string) (*Store, error) {
 			return nil, fmt.Errorf("create db dir: %w", err)
 		}
 	}
-	db, err := sql.Open("sqlite", path)
+	// busy_timeout (5 s) tells SQLite to wait for the write lock instead of
+	// immediately failing with SQLITE_BUSY. With WAL there's one writer;
+	// auto-save + history snapshot + backups can overlap, and a short wait is
+	// far better than a 500 for the writer.
+	dsn := path + "?_pragma=busy_timeout(5000)"
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

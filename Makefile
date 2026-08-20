@@ -1,4 +1,4 @@
-.PHONY: build test vet run dev backup docker smoke
+.PHONY: build test vet check run dev backup docker smoke
 
 build:
 	go build -o scriptwriting-app .
@@ -8,6 +8,9 @@ test:
 
 vet:
 	go vet ./...
+
+# One command for the whole local gate: build + vet + tests.
+check: build vet test
 
 # Smoke test a running instance (default http://localhost:8080).
 # Usage: make smoke BASE_URL=http://your-domain

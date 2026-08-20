@@ -709,6 +709,49 @@ runs (the pre-existing share flake is gone). SIGTERM drain verified live.
 
 ---
 
+## Task 21 — Reliability and ops hygiene [DONE]
+
+**Purpose.** Make the running service resilient under load and over time:
+no "database is locked" 500s from overlapping autosaves, honest rate-limit
+signals to clients, correlated request logs, a container health probe, and
+friendlier failure pages.
+
+**Scope.**
+- **SQLite busy_timeout.** The DSN now carries `?_pragma=busy_timeout(5000)`
+  so a writer that hits WAL's single-writer lock waits up to 5 s instead of
+  failing with SQLITE_BUSY. Auto-save, history snapshots, and backups can
+  overlap in production; `TestBusyTimeoutConcurrentWrites` fires 12
+  goroutines of overlapping create+save and expects all of them to land.
+- **Rate-limit headers.** The save, share, and login limiters all emit
+  `X-RateLimit-Limit` / `X-RateLimit-Remaining` on every response they
+  guard, so clients (and proxies) can back off before the 429.
+- **OAuth error handling.** `handleCallback` now checks Google's
+  `?error=` query first (e.g. `access_denied` when a user declines consent)
+  and renders a branded 401 explaining the decline instead of trying to
+  exchange a code that doesn't exist. `TestOAuthDeniedError` covers it.
+- **Visibility-change flush.** Hiding the tab (switch/background/close)
+  flushes the local cache and fires an immediate save if online — the
+  debounce timer may not have fired yet, and sendBeacon is the backstop.
+- **Search highlighting.** My Scripts search results wrap matches in
+  `<mark>` (case-insensitive, regex-escaped, HTML-escaped first) in titles
+  and loglines, server-side results and the instant client filter alike.
+- **Request IDs.** `withRequestID` stamps every response with
+  `X-Request-Id` (honoring a trusted proxy's inbound id, else generating
+  one) and the access log echoes it, so a reported error can be correlated
+  across logs and proxy layers.
+- **Docker HEALTHCHECK.** The image now runs `curl -fsS
+  http://127.0.0.1:8080/healthz` every 30 s — `/healthz` checks DB
+  reachability, so an orchestrator sees liveness AND readiness in one
+  probe. `make check` runs build + vet + test as the local gate.
+
+**Acceptance criteria.** `TestRequestIDAndRateHeaders` (id present + proxy
+id honored + login budget headers), `TestOAuthDeniedError` (401 + friendly
+body), `TestBusyTimeoutConcurrentWrites` (no SQLITE_BUSY under overlap),
+and the workspace hook tests stay green; the 14-check smoke script still
+passes live with the new headers present. All verified live.
+
+---
+
 ## Definition of done for the whole effort
 
 Every [PENDING] task above is checked off, `go test ./...` is green in CI,

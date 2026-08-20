@@ -164,6 +164,17 @@ and export to .txt to continue in a text file."
     could split the `/share/{token}` route and silently land on the
     homepage — now URL-safe, with a 200-token guard test.
 
+9h. **Reliability and ops hygiene — DONE.** SQLite now waits up to 5 s for
+    the write lock (`busy_timeout`) instead of 500-ing on overlapping
+    autosaves — proven by a 12-goroutine concurrent-write test. The save,
+    share, and login rate limiters advertise `X-RateLimit-Limit`/
+    `X-RateLimit-Remaining` so clients back off before the 429. Google
+    denying OAuth consent now shows a friendly branded page. Hiding the
+    tab flushes a pending save; search results highlight matches in the
+    list; every response carries a correlatable `X-Request-Id` echoed in
+    the access log. The Docker image ships a HEALTHCHECK against
+    `/healthz` and `make check` gates build+vet+test locally.
+
 ## Phase 3 — Monetization and scale
 
 10. **Ads — DONE (scaffolding).** Every slot renders a real AdSense auto-ad
