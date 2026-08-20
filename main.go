@@ -123,6 +123,15 @@ type TrashData struct {
 	AdSlot    template.HTML
 }
 
+// AccountData is the model for the account management page.
+type AccountData struct {
+	UserName    string
+	Email       string
+	ScriptCount int
+	CSRFToken   string
+	AdSlot      template.HTML
+}
+
 var workspaceHTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -203,6 +212,12 @@ var workspaceHTML = `<!doctype html>
 			.textarea-wrapper, .formatted-view {height: 60vh;}
 			.header {flex-wrap: wrap; gap: 0.4rem;}
 		}
+		.visually-hidden {position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;}
+		@media print {
+			body * {visibility: hidden;}
+			#print-zone, #print-zone * {visibility: visible;}
+			#print-zone {position: absolute; left: 0; top: 0; width: 100%;}
+		}
 		.script-content {white-space: pre-wrap; line-height: 1.5;}
 		.ad-banner {margin: 1rem 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
 		.ad-interstitial {margin: 1rem 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 220px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
@@ -226,6 +241,7 @@ var workspaceHTML = `<!doctype html>
 	</div>
 	<div class="toolbar">
 		<a href="/scripts" class="btn" id="my-scripts-link">My Scripts</a>
+		<label for="script-title" class="visually-hidden">Script title</label>
 		<input type="text" id="script-title" class="title-input" value="{{.Script.Title}}" placeholder="Untitled Script">
 		<input type="text" id="script-logline" class="logline-input" value="{{.Script.Logline}}" placeholder="Logline (one sentence pitch)">
 		<button type="button" class="btn" id="import-btn">Import</button>
@@ -235,7 +251,7 @@ var workspaceHTML = `<!doctype html>
 		<button type="button" class="btn" id="share-btn">Share</button>
 		<button type="button" class="btn" id="history-btn">History</button>
 		<button type="button" class="btn" id="theme-btn" title="Toggle dark mode">🌓</button>
-		<span id="status" class="status"></span>
+		<span id="status" class="status" role="status" aria-live="polite"></span>
 		<form method="POST" action="/scripts/{{.Script.ID}}/duplicate" style="display:inline">
 			<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
 			<button type="submit" class="btn" id="duplicate-link">Duplicate</button>
@@ -248,6 +264,7 @@ var workspaceHTML = `<!doctype html>
 		<a href="/scripts/{{.Script.ID}}/export/html" class="btn">Export HTML</a>
 		<button type="button" class="btn" id="stats-btn">Stats</button>
 		<button type="button" class="btn" id="find-btn">Find</button>
+		<button type="button" class="btn" id="print-btn">Print</button>
 		<button type="button" class="btn" id="help-btn" title="Keyboard shortcuts">?</button>
 	</div>
 	<div class="find-bar" id="find-bar" hidden>
@@ -272,11 +289,13 @@ var workspaceHTML = `<!doctype html>
 		<button type="button" class="btn" id="share-close">Close</button>
 	</div>
 	<div class="ad-banner" id="ad-banner">{{index .AdSlots "ad-banner"}}</div>
+	<div id="print-zone">
 	<div class="editor-wrap">
 		<div class="line-numbers" id="line-numbers" aria-hidden="true">1</div>
-		<textarea class="textarea-wrapper" id="script-editor" rows="25" placeholder="Start writing your screenplay...">{{.Script.Content}}</textarea>
+		<textarea class="textarea-wrapper" id="script-editor" rows="25" aria-label="Script text" placeholder="Start writing your screenplay...">{{.Script.Content}}</textarea>
 	</div>
 	<div class="formatted-view" id="formatted-view" hidden></div>
+	</div>
 	<div class="ad-interstitial" id="ad-interstitial">{{index .AdSlots "ad-interstitial"}}</div>
 	<div class="footer"><span id="word-count" class="word-count"></span><span id="goal-area" style="display:none"> &middot; <span class="goal-bar"><span class="fill" id="goal-fill"></span></span> <span id="goal-label"></span></span> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
 	<script>
@@ -525,6 +544,25 @@ var workspaceHTML = `<!doctype html>
 				if (formatToggle.checked) renderFormatted();
 			});
 
+			// Print: render the formatted view, show it, print, then restore
+			// the editor state.
+			document.getElementById('print-btn').addEventListener('click', function () {
+				renderFormatted();
+				formattedView.hidden = false;
+				editor.hidden = true;
+				setTimeout(function () {
+					window.print();
+					setTimeout(function () {
+						if (formatToggle.checked) {
+							editor.hidden = true;
+						} else {
+							editor.hidden = false;
+							formattedView.hidden = true;
+						}
+					}, 100);
+				}, 50);
+			});
+
 			// --- word count / page estimate (screenplay ≈ 500 words/page) ---
 			function updateStats() {
 				var words = (editor.value.trim().match(/\S+/g) || []).length;
@@ -661,14 +699,18 @@ var workspaceHTML = `<!doctype html>
 					panel.className = 'offline-panel';
 					var items = versions.length
 						? '<ul>' + versions.map(function (v) {
-							return '<li><a href="#" data-version="' + v.id + '">' + escHtml(v.createdAt) + '</a> — ' +
+							return '<li><label><input type="checkbox" class="hist-cmp" value="' + v.id + '"> ' +
+								'<a href="#" data-version="' + v.id + '">' + escHtml(v.createdAt) + '</a> — ' +
 								escHtml(String(v.words)) + ' words' +
 								(v.snippet ? '<br><span style="color:var(--muted)">' + escHtml(v.snippet) + '</span>' : '') +
-								'</li>';
+								'</label></li>';
 						}).join('') + '</ul>'
 						: '<p>No saved versions yet. Versions are captured each time you pause typing.</p>';
-					panel.innerHTML = '<div class="box"><h3>Version History</h3>' + items +
-						'<p><button type="button" class="btn" id="hist-close">Close</button></p></div>';
+					panel.innerHTML = '<div class="box"><h3>Version History</h3>' +
+						'<p>Select two versions and click Compare to see a line diff.</p>' + items +
+						'<p><button type="button" class="btn" id="hist-compare">Compare</button> ' +
+						'<button type="button" class="btn" id="hist-close">Close</button></p>' +
+						'<div id="hist-diff" style="max-height:40vh;overflow:auto;font-family:monospace;font-size:0.85rem;line-height:1.5"></div></div>';
 					document.body.appendChild(panel);
 					panel.querySelectorAll('a[data-version]').forEach(function (a) {
 						a.addEventListener('click', function (e) {
@@ -685,8 +727,52 @@ var workspaceHTML = `<!doctype html>
 						});
 					});
 					panel.querySelector('#hist-close').addEventListener('click', function () { panel.remove(); });
+
+					// Compare two versions: fetch both contents and render a simple
+					// line diff (added lines in green, removed in red).
+					panel.querySelector('#hist-compare').addEventListener('click', function () {
+						var checked = Array.prototype.map.call(
+							panel.querySelectorAll('.hist-cmp:checked'), function (c) { return c.value; });
+						if (checked.length !== 2) {
+							panel.querySelector('#hist-diff').textContent = 'Select exactly two versions to compare.';
+							return;
+						}
+						var diffEl = panel.querySelector('#hist-diff');
+						diffEl.textContent = 'Loading…';
+						Promise.all(checked.map(function (vid) {
+							return fetch('/scripts/' + scriptId + '/version/' + vid).then(function (r) { return r.json(); });
+						})).then(function (res) {
+							diffEl.innerHTML = simpleDiff(res[0].content, res[1].content);
+						}).catch(function () { diffEl.textContent = 'Offline — compare needs a connection'; });
+					});
 				}).catch(function () { statusEl.textContent = 'Offline — history needs a connection'; });
 			});
+
+			// simpleDiff renders a line diff of two texts: removed lines prefixed
+			// with a red −, added lines with a green +, unchanged lines shown
+			// with their original prefix. Line-based, nothing fancy.
+			function simpleDiff(a, b) {
+				var la = String(a || '').split('\n');
+				var lb = String(b || '').split('\n');
+				var i = 0, j = 0;
+				var html = '';
+				var style = function (prefix, color, line) {
+					return '<div style="color:' + color + ';white-space:pre-wrap">' + escHtml(prefix + line) + '</div>';
+				};
+				while (i < la.length || j < lb.length) {
+					if (i < la.length && j < lb.length && la[i] === lb[j]) {
+						html += style('  ', 'var(--text)', la[i]);
+						i++; j++;
+					} else if (j < lb.length && (i >= la.length || la[i] !== lb[j])) {
+						html += style('+ ', '#2e7d32', lb[j]);
+						j++;
+					} else {
+						html += style('- ', '#c62828', la[i]);
+						i++;
+					}
+				}
+				return html || '<p>No differences.</p>';
+			}
 
 			// --- manual dark-mode toggle (auto → dark → light) ---
 			function applyTheme(mode) {
@@ -913,6 +999,12 @@ var workspaceHTML = `<!doctype html>
 						}
 						editor.value = parsed;
 					} else {
+						// Fountain files often carry a title page; lift the Title
+						// (and Byline, if present) into the metadata fields.
+						var titleMatch = text.match(/^Title:\s*(.+)$/im);
+						var bylineMatch = text.match(/^(?:Author|Credit):\s*(.+)$/im);
+						if (titleMatch) titleInput.value = titleMatch[1].trim();
+						if (bylineMatch) bylineInput.value = bylineMatch[1].trim();
 						editor.value = normalizeImport(text);
 					}
 					saveNow();
@@ -1048,6 +1140,7 @@ var scriptsListHTML = `<!doctype html>
 		<h1>ScriptWriter</h1>
 		<div class="user-info">{{.UserName}}</div>
 		<button type="button" id="theme-btn" class="btn" title="Toggle theme">Theme</button>
+		<a href="/account" class="btn">Account</a>
 		<a href="/logout" class="btn">Logout</a>
 	</div>
 	<div class="ad-banner" id="ad-banner">{{.AdSlot}}</div>
@@ -1122,15 +1215,40 @@ var scriptsListHTML = `<!doctype html>
 				try { localStorage.setItem('sw:theme', mode); } catch (e) {}
 			});
 		}
-		// Live search/filter by title or logline.
+		// Live search. While online, a debounced request searches title,
+		// logline, AND full text server-side and rebuilds the table; offline,
+		// it falls back to filtering the rows already on screen.
 		var searchInput = document.getElementById('search-input');
 		if (searchInput) {
+			var searchTimer = null;
 			searchInput.addEventListener('input', function () {
-				var q = this.value.toLowerCase();
+				var q = this.value.trim();
+				// Instant client-side filter for on-screen rows (title/logline).
 				document.querySelectorAll('#scripts-table tbody tr').forEach(function (tr) {
-					tr.style.display = tr.textContent.toLowerCase().indexOf(q) >= 0 ? '' : 'none';
+					tr.style.display = !q || tr.textContent.toLowerCase().indexOf(q.toLowerCase()) >= 0 ? '' : 'none';
 				});
+				clearTimeout(searchTimer);
+				if (!navigator.onLine) return;
+				searchTimer = setTimeout(function () {
+					fetch('/scripts/search?q=' + encodeURIComponent(q), {credentials: 'same-origin'})
+						.then(function (r) { return r.ok ? r.json() : null; })
+						.then(function (rows) {
+							if (!rows) return;
+							var tbody = document.querySelector('#scripts-table tbody');
+							if (!tbody) return;
+							tbody.innerHTML = rows.map(function (s) {
+								return '<tr data-title="' + esc(s.title) + '" data-updated="' + s.updated + '" data-id="' + s.id + '">' +
+									'<td><a href="/scripts/' + s.id + '">' + esc(s.title) + '</a>' +
+									(s.logline ? '<span class="logline">' + esc(s.logline) + '</span>' : '') + '</td>' +
+									'<td>' + new Date(s.updated * 1000).toLocaleString() + '</td>' +
+									'<td><a href="/scripts/' + s.id + '/download" class="btn">Download .txt</a></td></tr>';
+							}).join('') || '<tr><td colspan="3" class="empty">No scripts match.</td></tr>';
+						});
+				}, 350);
 			});
+		}
+		function esc(s) {
+			return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 		}
 		// Client-side sort: recently updated (default), title A–Z, oldest first.
 		var sortSelect = document.getElementById('sort-select');
@@ -1254,6 +1372,66 @@ var trashHTML = `<!doctype html>
 </body>
 </html>`
 
+var accountHTML = `<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+	<title>ScriptWriter | Account</title>
+	<style>
+		:root {
+			--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666;
+			--btn-bg: #f0f0f0; --btn-hover: #e0e0e0; --accent: #4285f4;
+			--danger-bg: #fdecea; --danger-text: #b71c1c;
+		}
+		html.dark {
+			--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+			--btn-bg: #2a2a2a; --btn-hover: #3a3a3a; --accent: #7cb3ff;
+			--danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not(.light) {
+				--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+				--btn-bg: #2a2a2a; --btn-hover: #3a3a3a; --accent: #7cb3ff;
+				--danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+			}
+		}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text);}
+		.box {max-width: 560px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 2rem;}
+		h1 {margin-top: 0;}
+		.field {margin: 1rem 0;}
+		label {display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.3rem;}
+		input[type=text] {width: 100%; box-sizing: border-box; padding: 0.5rem 0.7rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; font-size: 1rem; background: var(--card); color: var(--text);}
+		.btn {display: inline-block; padding: 0.5rem 1rem; border: none; border-radius: 4px; background: var(--btn-bg); color: var(--text); font-family: inherit; cursor: pointer; text-decoration: none;}
+		.btn-danger {background: var(--danger-bg); color: var(--danger-text);}
+		.note {font-size: 0.85rem; color: var(--muted);}
+		.meta {font-size: 0.9rem; color: var(--muted); margin: 0.25rem 0;}
+		.footer {max-width: 560px; margin: 1.5rem auto 0; font-size: 0.8rem; color: var(--muted); text-align: center;}
+		.footer a {color: var(--accent); text-decoration: none;}
+	</style>
+</head>
+<body>
+	<div class="box">
+		<h1>Account</h1>
+		<p class="meta">{{.UserName}} &middot; {{.Email}}</p>
+		<p class="meta">{{.ScriptCount}} script(s) on file</p>
+		<p class="note">You can export everything (scripts + history) as JSON from the My Scripts page before deleting.</p>
+		<h2>Delete my account</h2>
+		<p class="note">This permanently deletes your account, all scripts, and all version history. It cannot be undone. Type <b>DELETE</b> to confirm.</p>
+		<form method="POST" action="/account/delete">
+			<input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+			<div class="field">
+				<label for="confirm-delete">Type DELETE to confirm</label>
+				<input type="text" id="confirm-delete" name="confirm" autocomplete="off">
+			</div>
+			<button type="submit" class="btn btn-danger">Delete my account permanently</button>
+		</form>
+	</div>
+	<div class="footer"><a href="/scripts">My Scripts</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></div>
+</body>
+</html>`
+
 var loginHTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -1325,6 +1503,7 @@ var (
 	listTmpl      = template.Must(template.New("list").Parse(scriptsListHTML))
 	loginTmpl     = template.Must(template.New("login").Parse(loginHTML))
 	trashTmpl     = template.Must(template.New("trash").Parse(trashHTML))
+	accountTmpl   = template.Must(template.New("account").Parse(accountHTML))
 )
 
 func renderLogin(w http.ResponseWriter) {
@@ -1797,6 +1976,78 @@ func handleTrashList(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html")
 	trashTmpl.Execute(w, data)
+}
+
+// handleSearch is the server-side search endpoint: it returns the matching
+// scripts (title, logline, or content, case-insensitive) as JSON so the list
+// page can search the full text, not just the rows currently on screen.
+func handleSearch(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	var scripts []Script
+	if q == "" {
+		var err error
+		if scripts, err = store.ListScripts(s.UserID); err != nil {
+			renderError(w, http.StatusInternalServerError, "Failed to load scripts: "+err.Error())
+			return
+		}
+	} else {
+		var err error
+		if scripts, err = store.SearchScripts(s.UserID, q); err != nil {
+			renderError(w, http.StatusInternalServerError, "Failed to search: "+err.Error())
+			return
+		}
+	}
+	// Keep the payload light: id, title, logline, updated.
+	type row struct {
+		ID       int64  `json:"id"`
+		Title    string `json:"title"`
+		Logline  string `json:"logline"`
+		Updated  int64  `json:"updated"`
+	}
+	out := make([]row, 0, len(scripts))
+	for _, sc := range scripts {
+		out = append(out, row{ID: sc.ID, Title: sc.Title, Logline: sc.Logline, Updated: sc.UpdatedAt.Unix()})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(out)
+}
+
+// handleVersionContent returns one version's full content (owner-gated) so
+// the history panel can diff two snapshots.
+func handleVersionContent(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	id, ok := scriptIDFromPath(r)
+	if !ok {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	versionID, err := strconv.ParseInt(r.PathValue("version"), 10, 64)
+	if err != nil || versionID <= 0 {
+		renderError(w, http.StatusNotFound, "Version not found")
+		return
+	}
+	v, err := store.GetVersion(s.UserID, id, versionID)
+	if errors.Is(err, errNotFound) {
+		renderError(w, http.StatusNotFound, "Script not found")
+		return
+	}
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load version: "+err.Error())
+		return
+	}
+	if v == nil {
+		renderError(w, http.StatusNotFound, "Version not found")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"content": v.Content})
 }
 
 // handleRestoreFromTrash un-deletes a script back to the active list.
@@ -2417,6 +2668,60 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
+// handleAccountPage renders the account management page (delete my data).
+func handleAccountPage(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	user, err := store.GetUser(s.UserID)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load account: "+err.Error())
+		return
+	}
+	scripts, err := store.ListScripts(s.UserID)
+	if err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to load scripts: "+err.Error())
+		return
+	}
+	data := AccountData{
+		UserName:  s.UserName,
+		Email:     "",
+		ScriptCount: len(scripts),
+		CSRFToken: s.CSRFToken,
+		AdSlot:    adSlotHTML,
+	}
+	if user != nil {
+		data.Email = user.Email
+	}
+	w.Header().Set("Content-Type", "text/html")
+	accountTmpl.Execute(w, data)
+}
+
+// handleAccountDelete permanently deletes the account and all its data. The
+// form requires typing the confirmation phrase, and the session cookie is
+// cleared before redirect so the just-deleted account isn't used again.
+func handleAccountDelete(w http.ResponseWriter, r *http.Request) {
+	s := requireUser(w, r)
+	if s == nil {
+		return
+	}
+	if !csrfValid(r, s) {
+		renderError(w, http.StatusForbidden, "Invalid CSRF token")
+		return
+	}
+	if r.FormValue("confirm") != "DELETE" {
+		renderError(w, http.StatusBadRequest, "Type DELETE to confirm")
+		return
+	}
+	if err := store.DeleteUser(s.UserID); err != nil {
+		renderError(w, http.StatusInternalServerError, "Failed to delete account: "+err.Error())
+		return
+	}
+	clearSessionCookie(w)
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
 // handleRobots tells crawlers what is indexable. The public share pages are
 // indexable (that is the point of sharing); everything behind a session is
 // not reachable by crawlers anyway, so the file is minimal and honest.
@@ -2716,8 +3021,10 @@ func newMux() http.Handler {
 	mux.HandleFunc("GET /healthz", handleHealth)
 	mux.HandleFunc("GET /favicon.svg", handleFavicon)
 	mux.HandleFunc("GET /robots.txt", handleRobots)
-	mux.HandleFunc("GET /login", handleLogin)
-	mux.HandleFunc("GET /auth/callback", handleCallback)
+	mux.HandleFunc("GET /login", limitLogin(handleLogin))
+	mux.HandleFunc("GET /auth/callback", limitLogin(handleCallback))
+	mux.HandleFunc("GET /account", handleAccountPage)
+	mux.HandleFunc("POST /account/delete", handleAccountDelete)
 	mux.HandleFunc("GET /logout", handleLogout)
 	mux.HandleFunc("GET /privacy", handleLegal("privacy"))
 	mux.HandleFunc("GET /terms", handleLegal("terms"))
@@ -2734,12 +3041,14 @@ func newMux() http.Handler {
 	mux.HandleFunc("GET /scripts/{id}/export/html", handleExportHTML)
 	mux.HandleFunc("GET /scripts/export-all", handleExportAll)
 	mux.HandleFunc("GET /scripts/export-account", handleExportAccount)
+	mux.HandleFunc("GET /scripts/search", handleSearch)
 	mux.HandleFunc("GET /scripts/trash", handleTrashList)
 	mux.HandleFunc("POST /scripts/{id}/restore", handleRestoreFromTrash)
 	mux.HandleFunc("POST /scripts/{id}/purge", handlePurgeScript)
 	mux.HandleFunc("POST /scripts/{id}/share", handleShareCreate)
 	mux.HandleFunc("POST /scripts/{id}/share/revoke", handleShareRevoke)
 	mux.HandleFunc("GET /scripts/{id}/history", handleHistory)
+	mux.HandleFunc("GET /scripts/{id}/version/{version}", handleVersionContent)
 	mux.HandleFunc("POST /scripts/{id}/restore/{version}", handleRestore)
 	mux.HandleFunc("GET /share/{token}", limitShare(handleSharePage))
 	mux.HandleFunc("GET /share/{token}/download", limitShare(handleShareDownload))

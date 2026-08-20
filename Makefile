@@ -1,4 +1,4 @@
-.PHONY: build test vet run dev backup docker
+.PHONY: build test vet run dev backup docker smoke
 
 build:
 	go build -o scriptwriting-app .
@@ -8,6 +8,11 @@ test:
 
 vet:
 	go vet ./...
+
+# Smoke test a running instance (default http://localhost:8080).
+# Usage: make smoke BASE_URL=http://your-domain
+smoke:
+	./scripts/smoke.sh $${BASE_URL:-http://localhost:8080}
 
 run: build
 	./scriptwriting-app

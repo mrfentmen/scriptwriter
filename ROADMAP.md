@@ -143,6 +143,15 @@ and export to .txt to continue in a text file."
     export in both Letter and A4 with correct layout per size. Mobile
     layout wraps cleanly under 720px.
 
+9f. **Search, compare, account control, deployability — DONE.** Search
+    now covers full text (title/logline/content) via a debounced server
+    endpoint, the history panel can diff any two versions, and account
+    deletion is self-service (typed confirmation, CSRF, cascade). Login
+    endpoints are rate-limited per IP, Fountain imports lift their title
+    page into metadata, the editor got a print button and screen-reader
+    status announcements, and `scripts/smoke.sh` (14 checks) proves a
+    deployed instance is serving correctly.
+
 ## Phase 3 — Monetization and scale
 
 10. **Ads — DONE (scaffolding).** Every slot renders a real AdSense auto-ad

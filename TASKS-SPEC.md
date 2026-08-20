@@ -616,6 +616,52 @@ accept, Letter/A4 PDF links all present). All green in CI.
 
 ---
 
+## Task 19 — Search, compare, account control, and deployability [DONE]
+
+**Purpose.** Close the remaining workflow and operations gaps: find anything
+in any script, diff drafts, hand a writer full control over their account,
+and give operations a deploy-time smoke check.
+
+**Scope.**
+- **Full-text search.** `GET /scripts/search?q=` matches title, logline,
+  AND content (case-insensitive LIKE) and returns a light JSON row list;
+  the My Scripts search box now calls it debounced while online (content
+  search), with the instant client-side title/logline filter as offline
+  fallback.
+- **Version compare.** `GET /scripts/{id}/version/{versionID}` returns one
+  snapshot's full content (owner-gated); the history panel gains
+  checkboxes + a Compare button that renders a line diff (green added, red
+  removed) without touching the editor.
+- **Self-service account deletion.** `/account` shows profile, script
+  count, and a delete form that requires typing `DELETE` (CSRF-protected,
+  double-safe). `store.DeleteUser` removes the user and — with
+  `PRAGMA foreign_keys=ON` now enabled — cascades to scripts and versions.
+  The session cookie is cleared before redirecting.
+- **Login rate limiting.** `/login` and `/auth/callback` are wrapped in a
+  per-IP 30/min limiter (`limitLogin`) so a scripted OAuth flood is cheap
+  to stop.
+- **Fountain title-page import.** Importing a `.fountain` file lifts
+  `Title:` and `Author:`/`Credit:` lines into the title/byline fields
+  before normalizing the body.
+- **Accessibility.** The save status is `role="status" aria-live="polite"`;
+  the editor and title inputs carry labels; screen readers hear save
+  state changes.
+- **Print.** A Print button renders the formatted view and calls
+  `window.print()` with print CSS that hides everything but the script
+  (`#print-zone`).
+- **Smoke test.** `scripts/smoke.sh [BASE_URL]` checks the public surface
+  of a *deployed* instance — health, ad slot, legal pages, security
+  headers, gzip, favicon/robots, branded 404 — and `make smoke
+  BASE_URL=…` runs it.
+
+**Acceptance criteria.** `TestSearchAndVersionContent` (search matches
+across all three fields, owner-gated 404s, version content endpoint),
+`TestAccountDeletion` (page renders, wrong confirm → 400, correct confirm
+removes user + scripts), `TestCompression` etc. stay green; the smoke script
+passes against a live server (14 checks). All verified live.
+
+---
+
 ## Definition of done for the whole effort
 
 Every [PENDING] task above is checked off, `go test ./...` is green in CI,

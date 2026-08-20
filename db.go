@@ -88,6 +88,11 @@ func openStore(path string) (*Store, error) {
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
 		return nil, fmt.Errorf("enable WAL: %w", err)
 	}
+	// Foreign keys are off by default in SQLite; the ON DELETE CASCADE clauses
+	// (user -> scripts -> script_versions) only work with this pragma on.
+	if _, err := db.Exec(`PRAGMA foreign_keys=ON`); err != nil {
+		return nil, fmt.Errorf("enable foreign keys: %w", err)
+	}
 	if _, err := db.Exec(`
 		CREATE TABLE IF NOT EXISTS users (
 			id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -209,6 +214,17 @@ func (s *Store) GetUser(userID int64) (*User, error) {
 		return nil, fmt.Errorf("get user: %w", err)
 	}
 	return &u, nil
+}
+
+// DeleteUser permanently removes the user and, via ON DELETE CASCADE (now
+// enforced by PRAGMA foreign_keys=ON), every script and version snapshot.
+// This is the self-service "delete my account" action — irreversible.
+func (s *Store) DeleteUser(userID int64) error {
+	_, err := s.db.Exec(`DELETE FROM users WHERE id = ?`, userID)
+	if err != nil {
+		return fmt.Errorf("delete user: %w", err)
+	}
+	return nil
 }
 
 // CreateScript makes a new empty script for the user and returns its id.
@@ -398,6 +414,40 @@ func (s *Store) ListVersions(userID, scriptID int64) ([]Version, error) {
 		versions = append(versions, v)
 	}
 	return versions, rows.Err()
+}
+
+// SearchScripts returns the user's scripts whose title, logline, or content
+// contains the query (case-insensitive), newest first. Simple LIKE search is
+// plenty at this scale (a few thousand rows max) and needs no index.
+func (s *Store) SearchScripts(userID int64, query string) ([]Script, error) {
+	like := "%" + query + "%"
+	rows, err := s.db.Query(
+		`SELECT `+scriptCols+`
+		 FROM scripts
+		 WHERE user_id = ? AND deleted_at IS NULL
+		   AND (title LIKE ? OR logline LIKE ? OR content LIKE ?)
+		 ORDER BY updated_at DESC`,
+		userID, like, like, like,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("search scripts: %w", err)
+	}
+	defer rows.Close()
+
+	scripts := []Script{}
+	for rows.Next() {
+		var sc Script
+		var created, updated string
+		var shareToken sql.NullString
+		if err := rows.Scan(&sc.ID, &sc.UserID, &sc.Title, &sc.Logline, &sc.Byline, &sc.Contact, &sc.WordGoal, &shareToken, &sc.Content, &created, &updated); err != nil {
+			return nil, fmt.Errorf("scan search: %w", err)
+		}
+		sc.ShareToken = shareToken.String
+		sc.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", created)
+		sc.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updated)
+		scripts = append(scripts, sc)
+	}
+	return scripts, rows.Err()
 }
 
 // GetVersion returns one snapshot if the user owns the script.

@@ -71,6 +71,11 @@ var saveRateLimiter = newRateLimiter(120, time.Minute)
 // session on those routes.
 var shareRateLimiter = newRateLimiter(60, time.Minute)
 
+// loginRateLimiter slows brute-forcing / login-spam against the OAuth
+// endpoints: starting a login or answering a callback from one IP is cheap,
+// but a scripted flood is not.
+var loginRateLimiter = newRateLimiter(30, time.Minute)
+
 // rateLimited wraps a POST handler with the save limiter, returning 429 when
 // the user exceeds the window.
 func rateLimited(next http.HandlerFunc) http.HandlerFunc {
@@ -114,6 +119,17 @@ func ipKey(r *http.Request) int64 {
 func limitShare(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !shareRateLimiter.allow(ipKey(r)) {
+			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// limitLogin wraps the OAuth endpoints with a per-IP limiter.
+func limitLogin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !loginRateLimiter.allow(ipKey(r)) {
 			http.Error(w, "Too many requests — slow down", http.StatusTooManyRequests)
 			return
 		}

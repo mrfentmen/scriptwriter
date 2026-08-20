@@ -92,12 +92,13 @@ go vet ./...
 | GET | `/healthz` | `handleHealth` | public (DB ping) |
 | GET | `/favicon.svg` | `handleFavicon` | public (inline SVG, cached) |
 | GET | `/robots.txt` | `handleRobots` | public |
-| GET | `/login` | `handleLogin` | public |
-| GET | `/auth/callback` | `handleCallback` | public (state-checked) |
+| GET | `/login` | `limitLogin(handleLogin)` | public (per-IP 30/min) |
+| GET | `/auth/callback` | `limitLogin(handleCallback)` | public (state-checked, per-IP) |
 | GET | `/logout` | `handleLogout` | public |
 | GET | `/privacy` | `handleLegal("privacy")` | public |
 | GET | `/terms` | `handleLegal("terms")` | public |
 | GET | `/scripts` | `handleScriptsList` | required |
+| GET | `/scripts/search` | `handleSearch` | required (title/logline/content search) |
 | GET | `/scripts/new` | `handleNewScript` | required |
 | GET | `/scripts/{id}` | `handleWorkspace` | required + owner |
 | POST | `/scripts/{id}/save` | `rateLimited(handleSaveScript)` | required + owner + CSRF + rate-limited |
@@ -111,11 +112,14 @@ go vet ./...
 | GET | `/scripts/export-all` | `handleExportAll` | required (zip of all scripts) |
 | GET | `/scripts/export-account` | `handleExportAccount` | required (full JSON export: profile + scripts + versions) |
 | GET | `/scripts/trash` | `handleTrashList` | required (soft-deleted scripts) |
+| GET | `/account` | `handleAccountPage` | required (profile + delete form) |
+| POST | `/account/delete` | `handleAccountDelete` | required + CSRF + `confirm=DELETE` |
 | POST | `/scripts/{id}/restore` | `handleRestoreFromTrash` | required + owner + CSRF |
 | POST | `/scripts/{id}/purge` | `handlePurgeScript` | required + owner + CSRF (irreversible) |
 | POST | `/scripts/{id}/share` | `handleShareCreate` | required + owner + CSRF |
 | POST | `/scripts/{id}/share/revoke` | `handleShareRevoke` | required + owner + CSRF |
 | GET | `/scripts/{id}/history` | `handleHistory` | required + owner (version list) |
+| GET | `/scripts/{id}/version/{version}` | `handleVersionContent` | required + owner (full snapshot for compare) |
 | POST | `/scripts/{id}/restore/{version}` | `handleRestore` | required + owner + CSRF |
 | GET | `/share/{token}` | `limitShare(handleSharePage)` | public (token is the capability, per-IP limited) |
 | GET | `/share/{token}/download` | `limitShare(handleShareDownload)` | public (token is the capability, per-IP limited) |
@@ -132,7 +136,8 @@ script's owner → 404.
 | `format.go` | `formatForTxt` — lossless .txt layout; `formatForHTML` — self-contained HTML export |
 | `pdf.go` | Dependency-free Courier-12pt PDF writer + title page; Letter + A4 sizes |
 | `fdx.go` | Final Draft XML exporter (`formatForFDX`) |
-| `ratelimit.go` | Per-user save limiter + per-IP share limiter (`clientIP`/`ipKey`/`limitShare`) |
+| `ratelimit.go` | Save limiter + share/login per-IP limiters (`clientIP`/`ipKey`/`limitShare`/`limitLogin`) |
+| `scripts/smoke.sh` | Deploy-time smoke test of the public surface (14 checks) |
 | `e2e_test.go` | The enforcement arm: lifecycle, ownership, losslessness, OAuth, CSRF, rate limit, health, legal, share, history, FDX, PDF title |
 | `Dockerfile` | Static alpine image, copies all `*.go`, builds `scriptwriting-app` |
 | `Makefile` | `make dev/test/vet/backup/docker` |
@@ -246,6 +251,16 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
     default; `?size=a4` selects A4 (595x842). Characters-per-line and
     lines-per-page derive from the dimensions, so layout stays correct on
     both.
+8l. **Foreign keys are enforced.** `PRAGMA foreign_keys=ON` at connect;
+    `ON DELETE CASCADE` now actually cascades user → scripts → versions,
+    which is what makes `DeleteUser` complete (and `PurgeScript` clean).
+8m. **Full-text search is server-side LIKE.** At this scale (thousands of
+    rows) `LIKE '%q%'` over title/logline/content is instant and needs no
+    index; the list page searches full text while online and filters the
+    on-screen rows offline.
+8n. **Account deletion is deliberate.** The `/account/delete` form requires
+    typing `DELETE` and a valid CSRF token; the session is cleared after so
+    a stale cookie can't resurrect the account.
 9. **Ads behind an env flag.** `ADSENSE_CLIENT` set → real AdSense auto-ad
    tags in every slot; unset → the "your ad here" placeholder. The user
    supplies real ad unit ids.
@@ -267,6 +282,8 @@ script_versions(id INTEGER PK, script_id INTEGER REFERENCES scripts(id) ON DELET
 - The stats scene/character detection is heuristic (mirrors the export
   classifier) — a line that looks like an all-caps cue will be counted as a
   character even if the writer intended action text.
+- The history diff is a simple line diff (not LCS); good enough to see
+  what changed, not a review tool.
 - This project is now its own git repository (the surrounding Desktop
   folder ignores it); the remote has not been added/pushed — that needs the
   user's GitHub account.

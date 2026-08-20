@@ -897,6 +897,128 @@ func TestWorkspaceNewUIHooks(t *testing.T) {
 	}
 }
 
+func TestSearchAndVersionContent(t *testing.T) {
+	userID := mustCreateUser(t, "sub-search", "search@example.com", "Search")
+	cookie, csrf := authCookieWithCSRF(userID, "Search")
+
+	idA := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, idA, "Alien Invasion", "Spaceships over Tulsa.", "INT. BRIDGE - DAY\nCAPT\nThey are here.")
+	// Second save snapshots the first draft, so history holds real content.
+	saveScriptViaHandler(t, cookie, csrf, idA, "Alien Invasion", "Spaceships over Tulsa.", "INT. BRIDGE - DAY\nCAPT\nThey are here.\nEXT. SKY - NIGHT\nMore ships.")
+	idB := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, idB, "Grocery Run", "", "EXT. STORE - DAY\nJANE\nNeed milk.")
+
+	// Search finds title, logline, and content matches.
+	for q, wantID := range map[string]int64{
+		"Alien":  idA, // title
+		"Tulsa":  idA, // logline
+		"milk":   idB, // content
+		"CAPT":   idA, // content
+		"nothing": 0,  // no match
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/scripts/search?q="+q, nil)
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		newMux().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("search %q: expected 200, got %d", q, rec.Code)
+		}
+		var rows []struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+			t.Fatalf("search %q: bad json: %v", q, err)
+		}
+		if wantID == 0 {
+			if len(rows) != 0 {
+				t.Errorf("search %q: expected 0 results, got %d", q, len(rows))
+			}
+			continue
+		}
+		if len(rows) != 1 || rows[0].ID != wantID {
+			t.Errorf("search %q: expected script %d, got %+v", q, wantID, rows)
+		}
+	}
+
+	// Search is owner-gated.
+	evil := mustCreateUser(t, "sub-search-evil", "searchevil@example.com", "Evil")
+	req := httptest.NewRequest(http.MethodGet, "/scripts/search?q=Alien", nil)
+	req.AddCookie(authCookie(evil, "Evil"))
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "Alien Invasion") {
+		t.Errorf("search leaked another user's script")
+	}
+
+	// Version content endpoint returns full text, owner-gated.
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/history", idA), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	var versions []map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &versions); err != nil || len(versions) == 0 {
+		t.Fatalf("history: %s", rec.Body.String())
+	}
+	// Newest version (index 0) is the first draft snapshot with content.
+	vID := int64(versions[0]["id"].(float64))
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/version/%d", idA, vID), nil)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "They are here.") {
+		t.Errorf("version content: expected content, got %d %s", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/scripts/%d/version/%d", idA, vID), nil)
+	req.AddCookie(authCookie(evil, "Evil"))
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("version content for other user: expected 404, got %d", rec.Code)
+	}
+}
+
+func TestAccountDeletion(t *testing.T) {
+	userID := mustCreateUser(t, "sub-del", "del@example.com", "Del")
+	cookie, csrf := authCookieWithCSRF(userID, "Del")
+	id := newScriptViaHandler(t, cookie)
+	saveScriptViaHandler(t, cookie, csrf, id, "Doomed", "", "INT. X - DAY\nA\nHi.")
+
+	// Account page renders with the confirmation form
+	req := httptest.NewRequest(http.MethodGet, "/account", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "DELETE") || !strings.Contains(rec.Body.String(), "Delete my account") {
+		t.Fatalf("account page: expected 200 with delete form, got %d", rec.Code)
+	}
+
+	// Wrong confirmation phrase is rejected
+	req = httptest.NewRequest(http.MethodPost, "/account/delete", strings.NewReader("_csrf="+csrf+"&confirm=no"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("delete with wrong confirm: expected 400, got %d", rec.Code)
+	}
+
+	// Correct confirmation deletes the account + script
+	req = httptest.NewRequest(http.MethodPost, "/account/delete", strings.NewReader("_csrf="+csrf+"&confirm=DELETE"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("delete account: expected 302, got %d", rec.Code)
+	}
+	if u, _ := store.GetUser(userID); u != nil {
+		t.Error("user still exists after delete")
+	}
+	if sc, _ := store.GetScript(userID, id); sc != nil {
+		t.Error("script still exists after account delete")
+	}
+}
+
 func TestCompression(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/privacy", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
