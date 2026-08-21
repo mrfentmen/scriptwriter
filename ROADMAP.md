@@ -107,21 +107,23 @@ rely on it for real work."
 1. **A custom domain.** The site lives on a `workers.dev` subdomain. For a
    production product you want a real domain (and HTTPS via Cloudflare,
    which is free). This is the single highest-impact remaining item.
-2. **Cross-device story.** With no accounts, there is no sync. That is a
-   deliberate trade (free, private, no accounts), but it should be stated on
-   the landing page so nobody is surprised.
-3. **Editor polish.** Real production writers will want: more template
-   categories, keyboard-first navigation, and a print-to-PDF path that is
-   more robust than browser print. (Already shipped: the template picker is
-   a dropdown with per-template descriptions, and every screenplay element
-   is click-to-explain — click FADE IN or INT. LOCATION in the editor and
-   a popup explains what it is and how to write it.)
-4. **Testing depth.** *Done.* The pure logic now has an automated test suite
-   (`npm test`, 40 tests, Node's built-in runner): formatter
-   byte-losslessness, storage CRUD against a localStorage shim, zip writer
-   structural validity + content round-trips, and the `computeInsert` insert
-   logic. CI runs it on every push. What could still be added: browser-level
-   tests (Playwright) for the editor's DOM wiring.
+2. **Cross-device story.** *Done.* The landing page footer now states
+   plainly: "No cloud, no accounts — your scripts stay in this browser"
+   (with a hover note that scripts do not sync across devices).
+3. **Editor polish.** *Mostly done.* The template picker is a dropdown with
+   per-template descriptions, every screenplay element is click-to-explain,
+   and keyboard-first editing is covered: Tab indent, Ctrl/Cmd+B/I bold/
+   italic, Ctrl/Cmd+F find, Ctrl/Cmd+S save, Ctrl/Cmd+Z undo, Ctrl/Cmd+1..6
+   insert elements, Ctrl/Cmd+D duplicate line/selection, Ctrl+Space floating
+   insert menu, Esc closes menus/popups. Remaining: more template categories
+   and a more robust print-to-PDF path than browser print.
+4. **Testing depth.** *Done.* Two suites, both run by `npm test`: 40 unit
+   tests (formatter byte-losslessness, storage CRUD against a localStorage
+   shim, zip writer validity + round-trips, insert logic) with Node's built-
+   in runner, and 30 Playwright browser tests (15 scenarios × desktop +
+   mobile viewports) covering the full flow. CI runs both on every push.
+   The browser suite has already caught two real bugs: list-page actions
+   were hidden on phones, and FADE OUT. wasn't classified as a transition.
 5. **Analytics (optional).** If you ever want to know how many people use
    it, a privacy-respecting counter (e.g. Cloudflare Web Analytics, free)
    is a small add.

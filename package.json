@@ -4,9 +4,14 @@
   "description": "ScriptWriter — a free static screenplay editor. No backend, no accounts; scripts live in the browser.",
   "private": true,
   "scripts": {
-    "test": "node --test 'test/*.test.js'"
+    "test": "node --test 'test/*.test.js' && playwright test",
+    "test:unit": "node --test 'test/*.test.js'",
+    "test:browser": "playwright test"
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.62.1"
   }
 }

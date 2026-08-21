@@ -953,6 +953,8 @@ editor.addEventListener('input', function () {
 					'<li><b>Ctrl+4</b> — insert action</li>' +
 					'<li><b>Ctrl+5</b> — insert parenthetical ( )</li>' +
 					'<li><b>Ctrl+6</b> — insert transition</li>' +
+					'<li><b>Ctrl+D</b> — duplicate line or selection</li>' +
+					'<li><b>Esc</b> — close menu / explanation popup</li>' +
 					'<li><b>Ctrl+Space</b> — floating insert menu</li>' +
 					'</ul><p><button type="button" class="btn" id="help-close">Close</button></p></div>';
 				document.body.appendChild(panel);
@@ -977,8 +979,13 @@ editor.addEventListener('input', function () {
 			});
 
 			// --- keyboard shortcuts: Ctrl/Cmd+1..6 insert elements, Ctrl+Space opens the floating menu ---
-			var insertKeys = { '1': 'scene', '2': 'character', '3': 'dialogue', '4': 'action', '5': 'paren', '6': 'transition' };
-			document.addEventListener('keydown', function (e) {
+			var insertKeys = { '1': 'scene', '2': 'character', '3': 'dialogue', '4': 'action', '5': 'paren', '6': 'transition' };				document.addEventListener('keydown', function (e) {
+				if (e.key === 'Escape') {
+					// Close the floating insert menu or the click-to-explain popup.
+					if (insertMenu) closeInsertMenu();
+					closeExplain();
+					return;
+				}
 				if ((e.ctrlKey || e.metaKey) && insertKeys[e.key]) {
 					e.preventDefault();
 					insertElement(insertKeys[e.key]);
@@ -1178,11 +1185,33 @@ editor.addEventListener('input', function () {
 					saveNow();
 					return;
 				}
+				if (e.key === 'd') {
+					// Duplicate the current line (or selection) below it.
+					e.preventDefault();
+					var ds = editor.selectionStart, de = editor.selectionEnd;
+					if (ds === de) {
+						var lineStart = editor.value.lastIndexOf('\n', ds - 1) + 1;
+						var lineEnd = editor.value.indexOf('\n', ds);
+						if (lineEnd === -1) lineEnd = editor.value.length;
+						var line = editor.value.slice(lineStart, lineEnd);
+						var nl = lineEnd < editor.value.length ? '\n' : '';
+						setEditor(editor.value.slice(0, lineEnd) + nl + line + editor.value.slice(lineEnd));
+						editor.selectionStart = editor.selectionEnd = lineEnd + nl.length;
+					} else {
+						var dup = editor.value.slice(ds, de);
+						setEditor(editor.value.slice(0, de) + '\n' + dup + editor.value.slice(de));
+						editor.selectionStart = de + 1;
+						editor.selectionEnd = de + 1 + dup.length;
+					}
+					scheduleSave();
+					return;
+				}
 				var marker = e.key === 'b' ? '**' : e.key === 'i' ? '*' : null;
 				if (!marker) return;
 				e.preventDefault();
 				var start = editor.selectionStart, end = editor.selectionEnd;
-				var sel = editor.value.slice(start, end);					setEditor(editor.value.slice(0, start) + marker + sel + marker + editor.value.slice(end));
+				var sel = editor.value.slice(start, end);
+				setEditor(editor.value.slice(0, start) + marker + sel + marker + editor.value.slice(end));
 				editor.selectionStart = start + marker.length;
 				editor.selectionEnd = end + marker.length;
 				scheduleSave();

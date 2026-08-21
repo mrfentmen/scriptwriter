@@ -145,27 +145,30 @@ them is VOWS.md §5.
 
 ## Automated tests
 
-The pure logic (formatter, storage, zip writer, insert logic) has an
-automated test suite run with Node's built-in test runner:
+The project has two test suites, both run by `npm test`:
 
-- `npm test` — runs `test/*.test.js` (40 tests, no dependencies).
-- `test/helpers.js` loads `public/app.js` into a Node VM with a
-  localStorage shim and a minimal DOM stub, so browser-only functions are
-  testable headlessly.
-- `test/formatter.test.js` — byte-losslessness of `formatForTxt` (every
-  non-empty input line survives), element classification, FDX/HTML escaping.
-- `test/storage.test.js` — create/upsert/get/delete/restore/purge/emptyTrash/
-  duplicate against the localStorage shim, including undo-history cleanup.
-- `test/zip.test.js` — the dependency-free zip writer produces structurally
-  valid archives (parsed by a minimal reader in the test) with byte-exact
-  content round-trips and a CRC32 known-vector check.
-- `test/insert.test.js` — the pure `computeInsert` logic for all six
-  elements: placeholder pre-selection, spacing rules, selection reuse, and
-  unknown-kind rejection.
+- **Unit tests** — the pure logic (formatter, storage, zip writer, insert
+  logic) run with Node's built-in test runner (`test/*.test.js`, 40 tests,
+  no dependencies).
+- **Browser tests** — Playwright drives a real Chromium against a local
+  static server (`test/server.js` mirrors Cloudflare's extensionless
+  `.html` routing) and exercises the full user flow in both a desktop and
+  a 393×852 mobile viewport (`test/browser/flow.test.js`, 15 scenarios ×
+  2 viewports). These caught two real bugs: list-page action buttons were
+  hidden on phones, and the delete flow needed the confirm dialog handled.
 
-CI (`.github/workflows/ci.yml`) runs `npm test` on every push and PR to
-`main`. The editor's `insertElement` and the tests share one source of
-truth — `computeInsert` in `app.js`.
+CI (`.github/workflows/ci.yml`) installs Playwright's Chromium and runs
+`npm test` on every push and PR to `main`. The editor's `insertElement`
+and the unit tests share one source of truth — `computeInsert` in `app.js`.
+
+Unit-test layout: `test/helpers.js` loads `public/app.js` into a Node VM
+with a localStorage shim; `test/formatter.test.js` asserts txt
+byte-losslessness, classification, and FDX/HTML escaping;
+`test/storage.test.js` covers create/upsert/delete/restore/purge/duplicate
+plus undo cleanup; `test/zip.test.js` parses the produced archive with a
+minimal reader and verifies byte-exact content and CRC32;
+`test/insert.test.js` covers all six insert elements, spacing, and
+selection reuse.
 
 ## How to verify the app is working
 

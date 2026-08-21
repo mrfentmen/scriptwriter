@@ -15,3 +15,8 @@
 
 # OS noise
 .DS_Store
+
+# Node / tests
+node_modules/
+test-results/
+playwright-report/

@@ -61,7 +61,11 @@
 		.local-notice {display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.75rem 0; padding: 0.6rem 0.9rem; background: #fff8e1; border: 1px solid #e0c06a; border-radius: 6px; color: #5a4a10; font-size: 0.88rem;}
 		.dark .local-notice {background: #3a3213; border-color: #6a5a1f; color: #e8dba0;}
 		.local-notice .btn {padding: 0.2rem 0.5rem; font-size: 0.85rem;}
-		@media (max-width: 500px) {th:nth-child(3), td:nth-child(3) {display: none;}}
+		@media (max-width: 500px) {
+			/* Keep the Actions column on phones — hide the less useful Updated column instead. */
+			th:nth-child(2), td:nth-child(2) {display: none;}
+			#table-wrap .btn {padding: 0.35rem 0.5rem; font-size: 0.78rem; margin-bottom: 0.2rem;}
+		}
 	</style>
 	<script>
 		(function () {
@@ -102,7 +106,7 @@
 	</div>
 	<input type="search" id="search-input" class="search-input" placeholder="Search by title or logline…">
 	<div id="table-wrap"></div>
-	<div class="footer"><span id="script-count"></span> &middot; <a href="privacy">Privacy</a> &middot; <a href="terms">Terms</a></div>
+	<div class="footer"><span id="script-count"></span> &middot; <a href="privacy">Privacy</a> &middot; <a href="terms">Terms</a> &middot; <span title="Scripts are stored only in this browser — they do not sync across devices. Download a copy to keep them safe.">No cloud, no accounts — your scripts stay in this browser</span></div>
 	<script src="app.js"></script>
 	<script>
 		(function () {
