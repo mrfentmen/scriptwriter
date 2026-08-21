@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://scriptwriter.contactae2000.workers.dev/sitemap.xml

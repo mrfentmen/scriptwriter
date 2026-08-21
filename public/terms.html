@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+	<title>ScriptWriter | Terms of Service</title>
+	<style>
+		:root {
+			--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666;
+			--accent: #4285f4;
+		}
+		html.dark {
+			--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+			--accent: #7cb3ff;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not(.light) {
+				--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+				--accent: #7cb3ff;
+			}
+		}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text); line-height: 1.6;}
+		.ad-banner {margin: 0 0 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
+		.ad-banner a {color: var(--accent);}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
+		@media print {.ad-corner {display: none;}}
+		.legal {max-width: 720px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 2rem;}
+		h1 {margin-top: 0;}
+		h2 {font-size: 1.1rem; margin-top: 1.5rem;}
+		.footer {max-width: 720px; margin: 1.5rem auto 0; font-size: 0.8rem; color: var(--muted); text-align: center;}
+		.footer a {color: var(--accent); text-decoration: none;}
+	</style>
+	<script>
+		(function () {
+			try {
+				var theme = localStorage.getItem('sw:theme') || 'auto';
+				if (theme === 'dark') document.documentElement.classList.add('dark');
+				if (theme === 'light') document.documentElement.classList.add('light');
+			} catch (e) {}
+		})();
+	</script>
+</head>
+<body>
+	<div class="ad-banner" id="ad-banner">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div>
+	<div class="ad-corner ad-corner-tl">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-tr">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-bl">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-br">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div>
+	<div class="legal">
+		<h1>Terms of Service</h1>
+		<div>
+<p>Last updated: 2026-08-20. By using ScriptWriter you agree to these terms.</p>
+<h2>What ScriptWriter is</h2>
+<p>ScriptWriter is a tool for writing screenplays in plain text and exporting them as .txt files. It is provided as-is, without warranty of any kind, express or implied.</p>
+<h2>Your content</h2>
+<p>You own your scripts. You grant us only the limited right to store and display them to you so the service can function. Exporting a script as .txt is always one click away, and your work is never locked in.</p>
+<h2>Acceptable use</h2>
+<p>You agree not to use the service to store unlawful material, to attack the service (abusive automated requests, attempts to access other users' data), or to interfere with its operation. We may rate-limit or suspend accounts that do.</p>
+<h2>Availability</h2>
+<p>The service is provided without SLA. We may change, pause, or discontinue features at any time. You should export important work regularly — the .txt export is your durable copy.</p>
+<h2>Limitation of liability</h2>
+<p>To the maximum extent permitted by law, ScriptWriter is not liable for any indirect or consequential damages arising from use of the service, including loss of data. We work hard to never lose your words; the .txt export is your insurance policy.</p>
+<h2>Contact</h2>
+<p><a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></p></div>
+	</div>
+	<div class="footer"><a href="/">ScriptWriter</a> &middot; <a href="privacy">Privacy</a> &middot; <a href="terms">Terms</a></div>
+</body>
+</html>

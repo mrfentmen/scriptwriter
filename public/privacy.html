@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+	<title>ScriptWriter | Privacy Policy</title>
+	<style>
+		:root {
+			--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666;
+			--accent: #4285f4;
+		}
+		html.dark {
+			--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+			--accent: #7cb3ff;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not(.light) {
+				--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+				--accent: #7cb3ff;
+			}
+		}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text); line-height: 1.6;}
+		.ad-banner {margin: 0 0 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
+		.ad-banner a {color: var(--accent);}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
+		@media print {.ad-corner {display: none;}}
+		.legal {max-width: 720px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 2rem;}
+		h1 {margin-top: 0;}
+		h2 {font-size: 1.1rem; margin-top: 1.5rem;}
+		.footer {max-width: 720px; margin: 1.5rem auto 0; font-size: 0.8rem; color: var(--muted); text-align: center;}
+		.footer a {color: var(--accent); text-decoration: none;}
+	</style>
+	<script>
+		(function () {
+			try {
+				var theme = localStorage.getItem('sw:theme') || 'auto';
+				if (theme === 'dark') document.documentElement.classList.add('dark');
+				if (theme === 'light') document.documentElement.classList.add('light');
+			} catch (e) {}
+		})();
+	</script>
+</head>
+<body>
+	<div class="ad-banner" id="ad-banner">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div>
+	<div class="ad-corner ad-corner-tl">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-tr">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-bl">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-br">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div>
+	<div class="legal">
+		<h1>Privacy Policy</h1>
+		<div>
+<p>Last updated: 2026-08-20. This page explains what ScriptWriter collects, why, and what happens to it.</p>
+<h2>What we store</h2>
+<p>To sign you in, we use Google OAuth. We store your Google account id, your name, and your email address so we can recognize you on your next visit. We store the screenplays you write — your title, logline, and script text — in our database so they survive across devices, and a copy in your browser's local storage so you can keep working offline.</p>
+<h2>What we never do</h2>
+<p>We do not sell your data. We do not share your scripts with anyone. We do not use your script content for advertising. The only third party involved is Google, which processes your sign-in.</p>
+<h2>Cookies and local storage</h2>
+<p>We use one session cookie (signed, HttpOnly, SameSite=Strict) to keep you logged in, and one short-lived cookie during Google sign-in. Your browser's local storage holds cached copies of your scripts so the editor works offline; you can clear it at any time without affecting the server copy.</p>
+<h2>Your control</h2>
+<p>You can delete any script from the My Scripts page. To delete your account and all data, email <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a>.</p>
+<h2>Security</h2>
+<p>Connections must use HTTPS; scripts are transmitted and stored as plain text within that protected connection. We back up the database, but you should export important scripts as .txt files — the export is designed to be a durable, portable copy.</p>
+<p>Questions: <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></p></div>
+	</div>
+	<div class="footer"><a href="/">ScriptWriter</a> &middot; <a href="privacy">Privacy</a> &middot; <a href="terms">Terms</a></div>
+</body>
+</html>

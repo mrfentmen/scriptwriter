@@ -1,0 +1,1100 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+	<title>ScriptWriter | My Script</title>
+	<style>
+		:root {
+			--bg: #fafafa; --card: #fff; --border: #e0e0e0; --text: #333; --muted: #666;
+			--btn-bg: #f0f0f0; --btn-hover: #e0e0e0; --accent: #4285f4;
+			--ok-bg: #e8f5e9; --ok-text: #1b5e20; --danger-bg: #fdecea; --danger-text: #b71c1c;
+			--input-bg: #fff; --row-border: #eee; --overlay: rgba(0,0,0,0.45);
+		}
+		html.dark {
+			--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+			--btn-bg: #2a2a2a; --btn-hover: #3a3a3a; --accent: #7cb3ff;
+			--ok-bg: #1b3a20; --ok-text: #8ce99a; --danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+			--input-bg: #252525; --row-border: #2a2a2a; --overlay: rgba(0,0,0,0.6);
+		}
+		@media (prefers-color-scheme: dark) {
+			:root:not(.light) {
+				--bg: #141414; --card: #1e1e1e; --border: #333; --text: #e0e0e0; --muted: #aaa;
+				--btn-bg: #2a2a2a; --btn-hover: #3a3a3a; --accent: #7cb3ff;
+				--ok-bg: #1b3a20; --ok-text: #8ce99a; --danger-bg: #3a1b1b; --danger-text: #ff9c9c;
+				--input-bg: #252525; --row-border: #2a2a2a; --overlay: rgba(0,0,0,0.6);
+			}
+		}
+		body {font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: var(--bg); color: var(--text);}
+		.skip-link {position: absolute; left: -9999px; top: 0; z-index: 100; background: var(--accent); color: #fff; padding: 0.5rem 1rem; border-radius: 0 0 4px 0; text-decoration: none;}
+		.skip-link:focus {left: 0;}
+		.header {display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border);}
+		.header h1 {margin: 0; font-size: 1.5rem;}
+		.user-info {color: var(--muted); font-size: 0.9rem;}
+		.toolbar {margin-bottom: 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;}
+		.format-bar {margin-top: -0.5rem; padding-top: 0.35rem; border-top: none; border-radius: 0 0 4px 4px; gap: 0.3rem;}
+		.format-label {font-size: 0.8rem; color: var(--muted);}
+		.format-bar .btn {padding: 0.25rem 0.55rem; font-size: 0.78rem;}
+		.toolbar .btn {display: inline-block; padding: 0.4rem 0.8rem; font-size: 0.85rem; cursor: pointer; border: none; border-radius: 4px; background: var(--btn-bg); color: var(--text); font-family: inherit; text-decoration: none;}
+		.toolbar .btn:hover {background: var(--btn-hover);}
+		.toolbar .btn-download {background: var(--ok-bg); color: var(--ok-text);}
+		.toolbar .btn-danger {background: var(--danger-bg); color: var(--danger-text);}
+		.title-input {flex: 2; min-width: 160px; padding: 0.4rem 0.6rem; font-size: 1rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.logline-input {flex: 3; min-width: 200px; padding: 0.4rem 0.6rem; font-size: 0.9rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.meta-row {display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem;}
+		.meta-input {flex: 1; min-width: 180px; padding: 0.4rem 0.6rem; font-size: 0.9rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.goal-input {width: 110px; padding: 0.4rem 0.6rem; font-size: 0.9rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.view-toggle {display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer;}
+		.status {font-size: 0.8rem; color: var(--muted); min-width: 60px;}
+		.formatted-view {width: 100%; min-height: 350px; max-height: 700px; background: var(--card); border: 1px solid var(--border); border-radius: 4px; padding: 1rem; overflow: auto; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box;}
+		.fv-heading {font-weight: bold; text-transform: uppercase; margin: 1rem 0 0.5rem;}
+		.fv-cue {font-weight: bold; margin: 0.8rem 0 0.2rem; text-align: center;}
+		.fv-dialogue {margin: 0.2rem 0 0.2rem 4rem;}
+		.fv-paren {margin: 0.2rem 0 0.2rem 3.5rem; font-style: italic;}
+		.fv-transition {font-weight: bold; text-transform: uppercase; text-align: right; margin: 0.8rem 0;}
+		.fv-action {margin: 0.4rem 0;}
+		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--muted);}
+		.footer a {color: var(--accent); text-decoration: none;}
+		.goal-bar {display: inline-block; width: 140px; height: 8px; background: var(--btn-bg); border-radius: 4px; vertical-align: middle; overflow: hidden;}
+		.goal-bar .fill {display: block; height: 100%; background: var(--ok-text); width: 0;}
+		.offline-panel {position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--overlay); display: flex; align-items: center; justify-content: center; z-index: 10;}
+		.offline-panel .box {background: var(--card); border-radius: 8px; padding: 1.5rem; max-width: 480px; width: 90%; max-height: 80vh; overflow: auto; color: var(--text);}
+		.offline-panel ul {list-style: none; padding: 0; margin: 0.5rem 0;}
+		.offline-panel li {padding: 0.4rem 0; border-bottom: 1px solid var(--row-border);}
+		.offline-panel a {color: var(--ok-text); text-decoration: none;}
+		.share-panel {margin-bottom: 1rem; padding: 0.75rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; display: none; gap: 0.5rem; align-items: center; flex-wrap: wrap;}
+		.share-panel .share-url {flex: 1; min-width: 200px; padding: 0.4rem 0.6rem; font-size: 0.85rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.word-count {color: var(--muted);}
+		.editor-wrap {display: flex; width: 100%; height: 70vh; min-height: 350px; max-height: 700px; background: var(--card); border: 1px solid var(--border); border-radius: 4px; overflow: hidden;}
+		.line-numbers {width: 3rem; overflow: hidden; padding: 1rem 0.4rem 1rem 0; text-align: right; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; color: var(--muted); background: var(--input-bg); border-right: 1px solid var(--border); box-sizing: border-box; user-select: none; flex-shrink: 0;}
+		.textarea-wrapper {flex: 1; width: auto; height: 100%; min-height: 0; max-height: none; background: var(--card); border: none; border-radius: 0; padding: 1rem; overflow: auto; font-family: "Courier New", monospace; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box; color: var(--text); resize: none;}
+		.find-bar {display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.6rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; flex-wrap: wrap;}
+		.find-bar input[type=search] {flex: 1; min-width: 120px; padding: 0.35rem 0.5rem; font-size: 0.85rem; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; background: var(--input-bg); color: var(--text);}
+		.find-bar input#find-input {flex: 2;}
+		.mark-found {background: #ffe066; color: #000;}
+		.mark-current {background: #ffb703; color: #000;}
+		.conflict-note {margin-bottom: 0.6rem; padding: 0.5rem 0.75rem; background: var(--danger-bg); color: var(--danger-text); border: 1px solid var(--border); border-radius: 4px; font-size: 0.85rem;}
+		.conflict-note a {color: var(--danger-text); font-weight: bold;}
+		@media (max-width: 720px) {
+			.toolbar {gap: 0.3rem;}
+			.title-input, .logline-input {flex: 1 1 100%; min-width: 0;}
+			.meta-row .meta-input, .meta-row .goal-input {flex: 1 1 100%; min-width: 0;}
+			.textarea-wrapper, .formatted-view {height: 60vh;}
+			.header {flex-wrap: wrap; gap: 0.4rem;}
+		}
+		.visually-hidden {position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;}
+		body.focus-mode .header, body.focus-mode .toolbar, body.focus-mode .meta-row, body.focus-mode .share-panel, body.focus-mode .find-bar, body.focus-mode .footer, body.focus-mode .ad-banner, body.focus-mode .ad-interstitial, body.focus-mode .conflict-note {display: none;}
+		body.focus-mode {padding: 0;}
+		body.focus-mode .editor-wrap {height: 100vh; max-height: none; border: none; border-radius: 0;}
+		.trend {display: flex; align-items: flex-end; gap: 0.4rem; margin: 0.5rem 0 0.8rem;}
+		.trend-col {display: flex; flex-direction: column; align-items: center; gap: 0.2rem;}
+		.trend-bar {width: 22px; background: var(--accent); border-radius: 2px 2px 0 0;}
+		.trend-label {font-size: 0.7rem; color: var(--muted);}
+		@media print {
+			body * {visibility: hidden;}
+			#print-zone, #print-zone * {visibility: visible;}
+			#print-zone {position: absolute; left: 0; top: 0; width: 100%;}
+		}
+		.script-content {white-space: pre-wrap; line-height: 1.5;}
+		.ad-banner {margin: 1rem 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 80px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
+		.ad-interstitial {margin: 1rem 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; height: 220px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: var(--muted); font-style: italic; font-size: 0.8rem;}
+		.ad-corner {position: fixed; z-index: 50; max-width: 200px; padding: 0.3rem 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-style: italic; font-size: 0.7rem; line-height: 1.3; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);}
+		.ad-corner a {color: var(--accent);}
+		.ad-corner-tl {top: 4px; left: 4px;}
+		.ad-corner-tr {top: 4px; right: 4px;}
+		.ad-corner-bl {bottom: 4px; left: 4px;}
+		.ad-corner-br {bottom: 4px; right: 4px;}
+		@media print {.ad-corner {display: none;}}
+		@media (max-width: 500px) {.toolbar {flex-direction: column; align-items: stretch;} .title-input {width: 100%;}}
+	</style>
+	<script>
+		(function () {
+			try {
+				var theme = localStorage.getItem('sw:theme') || 'auto';
+				if (theme === 'dark') document.documentElement.classList.add('dark');
+				if (theme === 'light') document.documentElement.classList.add('light');
+			} catch (e) {}
+		})();
+	</script>
+</head>
+<body>
+	<a href="#main" class="skip-link">Skip to content</a>
+	<div class="header">
+		<h1>ScriptWriter</h1>
+		<a href="trash" class="btn">Trash</a>
+	</div>
+	<div class="toolbar" id="main">
+		<a href="/" class="btn" id="my-scripts-link">My Scripts</a>
+		<label for="script-title" class="visually-hidden">Script title</label>
+		<input type="text" id="script-title" class="title-input" value="" placeholder="Untitled Script">
+		<input type="text" id="script-logline" class="logline-input" value="" placeholder="Logline (one sentence pitch)">
+		<button type="button" class="btn" id="import-btn">Import</button>
+		<button type="button" class="btn" id="sample-btn" title="Load a starter screenplay">Sample</button>
+		<input type="file" id="file-input" accept=".txt,.fountain,.fdx,text/plain,application/xml" hidden>
+		<label class="btn view-toggle"><input type="checkbox" id="format-toggle"> Formatted view</label>
+		<button type="button" class="btn" id="theme-btn" title="Toggle dark mode">🌓</button>
+		<span id="status" class="status" role="status" aria-live="polite"></span>
+		<button type="button" class="btn" id="duplicate-link">Duplicate</button>
+		<button type="button" class="btn btn-download" id="download-link">Download .txt</button>
+	
+	
+		<button type="button" class="btn" id="export-fountain">Export Fountain</button>
+		<button type="button" class="btn" id="export-fdx">Export FDX</button>
+		<button type="button" class="btn" id="export-html">Export HTML</button>
+		<button type="button" class="btn" id="export-json-link">Backup (.json)</button>
+		<button type="button" class="btn" id="stats-btn">Stats</button>
+		<button type="button" class="btn" id="find-btn">Find</button>
+		<button type="button" class="btn" id="print-btn">Print</button>
+		<button type="button" class="btn" id="focus-btn" title="Focus mode: hide everything but the script">Focus</button>
+		<button type="button" class="btn" id="howto-btn" title="How to write a script — element cheat sheet">How to write</button>
+		<button type="button" class="btn" id="starter-btn" title="Answer 6 questions and get a first-draft skeleton">Starter</button>
+		<button type="button" class="btn" id="help-btn" title="Keyboard shortcuts">?</button>
+	</div>
+	<div class="toolbar format-bar" id="format-bar">
+		<span class="format-label">Insert:</span>
+		<button type="button" class="btn btn-insert" data-element="scene" title="Scene heading like INT. HOUSE - DAY">Scene heading</button>
+		<button type="button" class="btn btn-insert" data-element="action" title="Plain action/description paragraph">Action</button>
+		<button type="button" class="btn btn-insert" data-element="character" title="All-caps character name">Character</button>
+		<button type="button" class="btn btn-insert" data-element="dialogue" title="Dialogue under a character name">Dialogue</button>
+		<button type="button" class="btn btn-insert" data-element="paren" title="Parenthetical like (beat)">( )</button>
+		<button type="button" class="btn btn-insert" data-element="transition" title="Transition like FADE OUT.">Transition</button>
+	</div>
+	<div class="find-bar" id="find-bar" hidden>
+		<input type="search" id="find-input" placeholder="Find…">
+		<input type="search" id="replace-input" placeholder="Replace with…">
+		<button type="button" class="btn" id="find-prev">↑</button>
+		<button type="button" class="btn" id="find-next">↓</button>
+		<button type="button" class="btn" id="replace-one">Replace</button>
+		<button type="button" class="btn" id="replace-all">All</button>
+		<span class="status" id="find-count"></span>
+		<button type="button" class="btn" id="find-close">✕</button>
+	</div>
+	<div class="meta-row">
+		<input type="text" id="script-byline" class="meta-input" value="" placeholder="Byline (written by…)">
+		<input type="text" id="script-contact" class="meta-input" value="" placeholder="Contact (email / phone)">
+		<input type="number" id="word-goal" class="goal-input" value="" min="0" placeholder="Word goal">
+	</div>
+	<div class="ad-banner" id="ad-banner">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div>
+	<div class="ad-corner ad-corner-tl">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-tr">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-bl">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-br">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div>
+	<div id="print-zone">
+	<div class="editor-wrap">
+		<div class="line-numbers" id="line-numbers" aria-hidden="true">1</div>
+		<textarea class="textarea-wrapper" id="script-editor" rows="25" aria-label="Script text" placeholder="Start writing your screenplay..."></textarea>
+	</div>
+	<div class="formatted-view" id="formatted-view" hidden></div>
+	</div>
+	<div class="ad-interstitial" id="ad-interstitial" style="display:none"></div>
+	<div class="footer"><span id="word-count" class="word-count"></span><span id="goal-area" style="display:none"> &middot; <span class="goal-bar"><span class="fill" id="goal-fill"></span></span> <span id="goal-label"></span></span> &middot; <span id="today-words" class="word-count"></span> &middot; <span id="streak" class="word-count"></span> &middot; <a href="privacy">Privacy</a> &middot; <a href="terms">Terms</a></div>
+	<script src="app.js"></script>
+	<script>
+		var SAMPLE_SCREENPLAY = "FADE IN:\n\nINT. COFFEE SHOP - DAY\n\nA quiet corner table. Morning light through the window.\n\nJULIA (20s)\nLattes have gotten expensive.\n\nSAM (20s)\nEverything has.\n\nJulia slides a notebook across the table. SAM picks it up.\n\nSAM\nIs this the whole script?\n\nJULIA\nIt's a start.\n\nEXT. COFFEE SHOP - CONTINUOUS\n\nThe street is waking up. Julia drains her cup and stands.\n\nJULIA\nFinish it with me.\n\nFADE OUT.";
+		(function () {
+			var editor = document.getElementById('script-editor');
+			var titleInput = document.getElementById('script-title');
+			var statusEl = document.getElementById('status');
+			var downloadLink = document.getElementById('download-link');
+			var scriptId = new URLSearchParams(location.search).get("id") || "";
+			var serverTs = 0;  // replaced from localStorage below
+			var downloadName = "";  // set below
+			var csrfToken = "";
+			var saveTimer = null;
+			var LS_KEY = 'sw:script:' + scriptId;
+			var LIST_KEY = 'sw:scripts-list';
+			var loglineInput = document.getElementById('script-logline');
+			var bylineInput = document.getElementById('script-byline');
+			var contactInput = document.getElementById('script-contact');
+			var goalInput = document.getElementById('word-goal');
+			var myScriptsLink = document.getElementById('my-scripts-link');
+			var formatToggle = document.getElementById('format-toggle');
+			var formattedView = document.getElementById('formatted-view');
+			var wordCountEl = document.getElementById('word-count');
+			var todayWordsEl = document.getElementById('today-words');
+			var streakEl = document.getElementById('streak');
+			var goalArea = document.getElementById('goal-area');
+			var goalFill = document.getElementById('goal-fill');
+			var goalLabel = document.getElementById('goal-label');
+			var themeBtn = document.getElementById('theme-btn');
+			var statsBtn = document.getElementById('stats-btn');
+			var findBtn = document.getElementById('find-btn');
+			var findBar = document.getElementById('find-bar');
+			var findInput = document.getElementById('find-input');
+			var replaceInput = document.getElementById('replace-input');
+			var findCount = document.getElementById('find-count');
+			var lineNumbers = document.getElementById('line-numbers');
+
+			// --- line numbers gutter ---
+			function updateLineNumbers() {
+				var count = editor.value.split('\n').length;
+				var nums = [];
+				for (var n = 1; n <= count; n++) nums.push(String(n));
+				lineNumbers.textContent = nums.join('\n');
+			}
+			editor.addEventListener('input', updateLineNumbers);
+			editor.addEventListener('scroll', function () {
+				lineNumbers.scrollTop = editor.scrollTop;
+			});
+			updateLineNumbers();
+
+			// --- local cache (hybrid storage: browser-first, server sync) ---
+			function loadLocal() {
+				try {
+					var raw = localStorage.getItem(LS_KEY);
+					return raw ? JSON.parse(raw) : null;
+				} catch (e) { return null; }
+			}
+			function currentMeta() {
+				return {
+					title: titleInput.value.trim() || 'Untitled Script',
+					logline: loglineInput.value.trim(),
+					byline: bylineInput.value.trim(),
+					contact: contactInput.value.trim(),
+					wordGoal: parseInt(goalInput.value, 10) || 0
+				};
+			}
+
+			function storeLocal(content, savedAt, meta) {
+				meta = meta || currentMeta();
+				try {
+					localStorage.setItem(LS_KEY, JSON.stringify({
+						content: content,
+						title: meta.title,
+						logline: meta.logline,
+						byline: meta.byline,
+						contact: meta.contact,
+						wordGoal: meta.wordGoal,
+						savedAt: savedAt
+					}));
+				} catch (e) { /* storage full or blocked: server save still covers us */ }
+			}
+
+			function saveNow() {
+				clearTimeout(saveTimer);
+				var content = editor.value;
+				var meta = currentMeta();
+				var s = getScript(scriptId);
+				if (!s) {
+					// Script was deleted or never created: recreate it.
+					s = createScript({ title: meta.title, content: content });
+					scriptId = s.id;
+					var url = new URL(location.href);
+					url.searchParams.set('id', scriptId);
+					history.replaceState(null, '', url.toString());
+					LS_KEY = 'sw:script:' + scriptId;
+				}
+				s.title = meta.title;
+				s.logline = meta.logline;
+				s.byline = meta.byline;
+				s.contact = meta.contact;
+				s.wordGoal = meta.wordGoal;
+				s.content = content;
+				s.updatedAt = Date.now();
+				upsertScript(s);
+				storeLocal(content, Date.now(), meta);
+				serverTs = s.updatedAt;
+				downloadName = slugify(s.title) + '.txt';
+				statusEl.textContent = 'Saved ✓';
+				return Promise.resolve();
+			}
+
+			function scheduleSave() {
+				statusEl.textContent = 'Saving…';
+				updateStats();
+				// Write to the local cache immediately so even a tab crash can't
+				// lose the keystrokes.
+				storeLocal(editor.value, Date.now());
+				clearTimeout(saveTimer);
+				saveTimer = setTimeout(saveNow, 800);
+			}
+
+			// Load the script from localStorage (the source of truth now).
+			(function hydrate() {
+				var s = getScript(scriptId);
+				if (s) {
+					editor.value = s.content || '';
+					titleInput.value = s.title || '';
+					loglineInput.value = s.logline || '';
+					bylineInput.value = s.byline || '';
+					contactInput.value = s.contact || '';
+					goalInput.value = s.wordGoal || '';
+					serverTs = s.updatedAt || Date.now();
+					downloadName = slugify(s.title) + '.txt';
+					document.title = 'ScriptWriter | ' + (s.title || 'Untitled Script');
+				} else {
+					// New script: create it now so saving has an id.
+					var ns = createScript({});
+					scriptId = ns.id;
+					var url = new URL(location.href);
+					url.searchParams.set('id', scriptId);
+					history.replaceState(null, '', url.toString());
+					LS_KEY = 'sw:script:' + scriptId;
+					upsertScript(ns);
+					downloadName = slugify(ns.title) + '.txt';
+				}
+				updateLineNumbers();
+				updateStats();
+			})();
+
+editor.addEventListener('input', scheduleSave);
+			titleInput.addEventListener('input', scheduleSave);
+			loglineInput.addEventListener('input', scheduleSave);
+			bylineInput.addEventListener('input', scheduleSave);
+			contactInput.addEventListener('input', scheduleSave);
+			goalInput.addEventListener('input', scheduleSave);
+			loglineInput.addEventListener('change', saveNow);
+			bylineInput.addEventListener('change', saveNow);
+			contactInput.addEventListener('change', saveNow);
+			goalInput.addEventListener('change', saveNow);
+			titleInput.addEventListener('change', saveNow);
+
+			// Reconnect: flush anything saved while offline.
+			window.addEventListener('online', function () {
+				var local = loadLocal();
+				if (local && local.savedAt > serverTs + 5000) {
+					statusEl.textContent = 'Back online — syncing…';
+					saveNow();
+				}
+			});
+
+			// Flush a pending save when the tab is hidden (switching tabs,
+			// backgrounding, closing): the debounce timer may not have fired
+			// yet, and sendBeacon on unload is the backstop. Keep the local
+			// cache fresh either way so hydration is coherent next visit.
+			document.addEventListener('visibilitychange', function () {
+				if (document.hidden && (localStorage.getItem(LS_KEY) || '').length > 0) {
+					storeLocal(editor.value, Date.now());
+					if (navigator.onLine) saveNow();
+				}
+			});
+
+			// --- formatted view: a pure rendering of the raw text ---
+			// The textarea is never rewritten; this is only a styled view, per
+			// Vow #2. Heuristics mirror format.go (deliberately simplified).
+			var headingRe = /^(INT\.?|EXT\.?|INT\.?\/EXT\.?|EST\.?)\s+.+/i;
+			var transitionRe = /^(fade\s*(in|out|to\s*black)?|cut\s*to|dissolve\s*to|smash\s*cut\s*to|match\s*cut\s*to|iris\s*(in|out))\s*:?\s*$/i;
+			var parenRe = /^\(.+\)\s*$/;
+			function isAllCaps(s) { return /^[A-Z][A-Z0-9 .'\-]*$/.test(s) && /[A-Z]/.test(s); }
+			function looksLikeCue(line, next) {
+				if (!isAllCaps(line) || line.length < 2 || line.length > 40) return false;
+				if (headingRe.test(line) || transitionRe.test(line)) return false;
+				if (/^(THE|A) /i.test(line)) return false;
+				var n = (next || '').trim();
+				if (!n || n === '(') return false;
+				if (isAllCaps(n) || headingRe.test(n)) return false;
+				return true;
+			}
+			function escHtml(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+			function renderFormatted() {
+				var lines = editor.value.split('\n');
+				var out = [];
+				var inSpeech = false;
+				for (var i = 0; i < lines.length; i++) {
+					var t = lines[i].trim();
+					if (!t) { inSpeech = false; continue; }
+					var next = '';
+					for (var j = i + 1; j < lines.length; j++) {
+						if (lines[j].trim()) { next = lines[j].trim(); break; }
+					}
+					if (headingRe.test(t)) { inSpeech = false; out.push('<div class="fv-heading">' + escHtml(t.toUpperCase()) + '</div>'); }
+					else if (transitionRe.test(t)) { inSpeech = false; out.push('<div class="fv-transition">' + escHtml(t.toUpperCase()) + '</div>'); }
+					else if (looksLikeCue(t, next)) { inSpeech = true; out.push('<div class="fv-cue">' + escHtml(t) + '</div>'); }
+					else if (inSpeech && parenRe.test(t)) { out.push('<div class="fv-paren">' + escHtml(t) + '</div>'); }
+					else if (inSpeech) { out.push('<div class="fv-dialogue">' + escHtml(t) + '</div>'); }
+					else { inSpeech = false; out.push('<div class="fv-action">' + escHtml(t) + '</div>'); }
+				}
+				formattedView.innerHTML = out.join('\n');
+			}
+			formatToggle.addEventListener('change', function () {
+				if (formatToggle.checked) {
+					renderFormatted();
+					editor.hidden = true;
+					formattedView.hidden = false;
+				} else {
+					editor.hidden = false;
+					formattedView.hidden = true;
+				}
+			});
+			editor.addEventListener('input', function () {
+				if (formatToggle.checked) renderFormatted();
+			});
+
+			// Print: render the formatted view, show it, print, then restore
+			// the editor state.
+			document.getElementById('print-btn').addEventListener('click', function () {
+				renderFormatted();
+				formattedView.hidden = false;
+				editor.hidden = true;
+				setTimeout(function () {
+					window.print();
+					setTimeout(function () {
+						if (formatToggle.checked) {
+							editor.hidden = true;
+						} else {
+							editor.hidden = false;
+							formattedView.hidden = true;
+						}
+					}, 100);
+				}, 50);
+			});
+
+			// --- daily word tracker ---
+			// Client-side "words written today": the largest word count we have
+			// seen this calendar day (across scripts), stored per-day so it
+			// survives reloads without needing the server.
+			function todayKey() {
+				var d = new Date();
+				return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+			}
+			function recordWords(n) {
+				try {
+					var all = JSON.parse(localStorage.getItem('sw:daily') || '{}');
+					var k = todayKey();
+					if (!all[k] || n > all[k]) all[k] = n;
+					// Keep only the last 30 days.
+					var keys = Object.keys(all).sort();
+					while (keys.length > 30) { delete all[keys.shift()]; }
+					localStorage.setItem('sw:daily', JSON.stringify(all));
+					return all[k];
+				} catch (e) { return null; }
+			}
+			// Consecutive days with any words written, counting back from today
+			// (or yesterday, if today isn't tracked yet — the streak survives a
+			// not-yet-written morning).
+			function currentStreak() {
+				try {
+					var all = JSON.parse(localStorage.getItem('sw:daily') || '{}');
+					var d = new Date();
+					var streak = 0;
+					var day = todayKey();
+					// If today has no words yet, start counting from yesterday so
+					// an untouched morning doesn't reset a live streak.
+					if (!all[day]) {
+						d.setDate(d.getDate() - 1);
+						day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+					}
+					while (all[day] > 0) {
+						streak++;
+						d.setDate(d.getDate() - 1);
+						day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+					}
+					return streak;
+				} catch (e) { return 0; }
+			}
+
+			// --- word count / page estimate (screenplay ≈ 500 words/page) ---
+			function updateStats() {
+				var words = (editor.value.trim().match(/\S+/g) || []).length;
+				var pages = Math.max(1, Math.round(words / 500));
+				var today = recordWords(words);
+				wordCountEl.textContent = words + ' words · ~' + pages + ' pages';
+				todayWordsEl.textContent = today ? 'today: ' + today : '';
+				streakEl.textContent = currentStreak() ? 'streak: ' + currentStreak() + (currentStreak() === 1 ? ' day' : ' days') : '';
+				var goal = parseInt(goalInput.value, 10) || 0;
+				if (goal > 0) {
+					goalArea.style.display = '';
+					var pct = Math.min(100, Math.round(words / goal * 100));
+					goalFill.style.width = pct + '%';
+					goalLabel.textContent = words + ' / ' + goal + ' words (' + pct + '%)';
+				} else {
+					goalArea.style.display = 'none';
+				}
+			}
+			updateStats();
+
+
+			// --- 7-day writing trend from the daily word tracker (sw:daily) ---
+			function trendHTML() {
+				try {
+					var all = JSON.parse(localStorage.getItem('sw:daily') || '{}');
+					var keys = Object.keys(all).sort().slice(-7);
+					if (!keys.length) return '<h4>Last 7 days</h4><p>No writing tracked yet — start typing and come back tomorrow.</p>';
+					var max = 1;
+					keys.forEach(function (k) { if (all[k] > max) max = all[k]; });
+					var bars = keys.map(function (k) {
+						var h = Math.max(6, Math.round(all[k] / max * 60));
+						var label = k.slice(5); // MM-DD
+						return '<div class="trend-col" title="' + label + ': ' + all[k] + ' words">' +
+							'<div class="trend-bar" style="height:' + h + 'px"></div>' +
+							'<div class="trend-label">' + label + '</div></div>';
+					}).join('');
+					return '<h4>Last 7 days</h4><div class="trend">' + bars + '</div>';
+				} catch (e) { return ''; }
+			}
+
+			// --- script stats: scene + character index, per-scene word counts ---
+			function buildStats(text) {
+				var lines = text.split('\n');
+				var scenes = [];
+				var chars = {};
+				var currentScene = null;
+				var lineOffset = 0; // 1-based line number of the current scene heading
+				var lastCue = null;
+				for (var i = 0; i < lines.length; i++) {
+					var t = lines[i].trim();
+					if (!t) { continue; }
+					var next = '';
+					for (var j = i + 1; j < lines.length; j++) {
+						if (lines[j].trim()) { next = lines[j].trim(); break; }
+					}
+					if (headingRe.test(t)) {
+						currentScene = { heading: t.toUpperCase(), words: 0, line: i + 1 };
+						scenes.push(currentScene);
+						lastCue = null;
+						continue;
+					}
+					if (transitionRe.test(t)) { continue; }
+					if (currentScene) {
+						currentScene.words += t.split(/\s+/).length;
+					}
+					if (looksLikeCue(t, next)) {
+						var upper = t.toUpperCase();
+						if (!chars[upper]) chars[upper] = { cues: 0, words: 0 };
+						chars[upper].cues++;
+						lastCue = upper;
+					} else if (lastCue && !parenRe.test(t)) {
+						// Dialogue after a cue counts toward that character's words.
+						chars[lastCue].words += t.split(/\s+/).length;
+					}
+				}
+				return { scenes: scenes, chars: chars };
+			}
+			statsBtn.addEventListener('click', function () {
+				var s = buildStats(editor.value);
+				var charNames = Object.keys(s.chars).sort();
+				var html = '';
+				html += '<h3>Script Stats</h3>';
+				html += '<p>' + s.scenes.length + ' scenes &middot; ' + charNames.length + ' characters</p>';
+				if (s.scenes.length) {
+					html += '<h4>Scenes</h4><ul>' + s.scenes.map(function (sc, idx) {
+						return '<li><a href="#" data-scene="' + idx + '">' + escHtml(sc.heading) + '</a> <em>(' + sc.words + ' words)</em></li>';
+					}).join('') + '</ul>';
+				}
+				if (charNames.length) {
+					html += '<h4>Characters</h4><ul>' + charNames.map(function (c) {
+						return '<li>' + escHtml(c) + ' <em>(' + s.chars[c].cues + ' cues &middot; ' + s.chars[c].words + ' spoken words)</em></li>';
+					}).join('') + '</ul>';
+				}
+				if (!s.scenes.length && !charNames.length) {
+					html += '<p>No scenes or characters detected yet. Write a scene heading like INT. HOUSE - DAY.</p>';
+				}
+				var panel = document.createElement('div');
+				panel.className = 'offline-panel';
+				panel.setAttribute('role', 'dialog');
+				panel.setAttribute('aria-label', 'Script stats');
+				panel.innerHTML = '<div class="box">' + html + trendHTML() +
+					'<p><button type="button" class="btn" id="stats-close">Close</button></p></div>';
+				document.body.appendChild(panel);
+				var closeBtn = panel.querySelector('#stats-close');
+				closeBtn.addEventListener('click', function () { panel.remove(); statsBtn.focus(); });
+				closeBtn.focus();
+				// Esc closes any open panel.
+				panel.addEventListener('keydown', function (e) {
+					if (e.key === 'Escape') { panel.remove(); statsBtn.focus(); }
+				});
+				// Clicking a scene jumps the editor cursor to that scene's line.
+				panel.querySelectorAll('a[data-scene]').forEach(function (a) {
+					a.addEventListener('click', function (e) {
+						e.preventDefault();
+						var scene = s.scenes[Number(a.getAttribute('data-scene'))];
+						var pos = 0;
+						var lines = editor.value.split('\n');
+						for (var k = 0; k < scene.line - 1; k++) { pos += lines[k].length + 1; }
+						editor.focus();
+						editor.setSelectionRange(pos, pos);
+						panel.remove();
+					});
+				});
+			});
+
+			// --- manual dark-mode toggle (auto → dark → light) ---
+			function applyTheme(mode) {
+				document.documentElement.classList.toggle('dark', mode === 'dark');
+				document.documentElement.classList.toggle('light', mode === 'light');
+				try { localStorage.setItem('sw:theme', mode); } catch (e) {}
+			}
+			themeBtn.addEventListener('click', function () {
+				var current = localStorage.getItem('sw:theme') || 'auto';
+				applyTheme(current === 'auto' ? 'dark' : current === 'dark' ? 'light' : 'auto');
+			});
+
+			// --- focus mode: hide everything but the script ---
+			document.getElementById('focus-btn').addEventListener('click', function () {
+				document.body.classList.toggle('focus-mode');
+				this.textContent = document.body.classList.contains('focus-mode') ? 'Exit focus' : 'Focus';
+				editor.focus();
+			});
+
+			// --- find & replace ---
+			// Rebuilds the match list; the current match is highlighted in the
+			// textarea via selection. Matches are found case-insensitively.
+			var matches = [];
+			var matchIndex = -1;
+			function findMatches(q) {
+				matches = [];
+				if (!q) return;
+				var text = editor.value.toLowerCase();
+				var needle = q.toLowerCase();
+				var idx = 0;
+				while (true) {
+					idx = text.indexOf(needle, idx);
+					if (idx < 0) break;
+					matches.push(idx);
+					idx += needle.length;
+				}
+			}
+			function showMatch() {
+				if (!matches.length) { findCount.textContent = '0'; return; }
+				if (matchIndex < 0) matchIndex = 0;
+				if (matchIndex >= matches.length) matchIndex = 0;
+				findCount.textContent = (matchIndex + 1) + '/' + matches.length;
+				var start = matches[matchIndex];
+				var end = start + findInput.value.length;
+				editor.focus();
+				editor.setSelectionRange(start, end);
+			}
+			findBtn.addEventListener('click', function () {
+				findBar.hidden = !findBar.hidden;
+				if (!findBar.hidden) findInput.focus();
+			});
+			document.getElementById('find-close').addEventListener('click', function () { findBar.hidden = true; });
+			findInput.addEventListener('input', function () {
+				matchIndex = 0;
+				findMatches(findInput.value);
+				showMatch();
+			});
+			document.getElementById('find-next').addEventListener('click', function () {
+				findMatches(findInput.value);
+				matchIndex++;
+				showMatch();
+			});
+			document.getElementById('find-prev').addEventListener('click', function () {
+				findMatches(findInput.value);
+				matchIndex--;
+				showMatch();
+			});
+			// Enter = next match, Shift+Enter = previous, Esc closes.
+			[findInput, replaceInput].forEach(function (inp) {
+				inp.addEventListener('keydown', function (e) {
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						findMatches(findInput.value);
+						matchIndex += e.shiftKey ? -1 : 1;
+						showMatch();
+					} else if (e.key === 'Escape') {
+						findBar.hidden = true;
+					}
+				});
+			});
+			document.getElementById('replace-one').addEventListener('click', function () {
+				if (matchIndex < 0) return;
+				var start = matches[matchIndex];
+				var needle = findInput.value;
+				var replace = replaceInput.value;
+				editor.value = editor.value.slice(0, start) + replace + editor.value.slice(start + needle.length);
+				findMatches(findInput.value);
+				showMatch();
+				scheduleSave();
+			});
+			document.getElementById('replace-all').addEventListener('click', function () {
+				var needle = findInput.value;
+				var replace = replaceInput.value;
+				if (!needle) return;
+				var re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+				editor.value = editor.value.replace(re, replace);
+				findMatches(findInput.value);
+				matchIndex = 0;
+				showMatch();
+				scheduleSave();
+			});
+			// Cmd/Ctrl+F opens the find bar.
+
+			// --- shortcuts help ---
+			document.getElementById('help-btn').addEventListener('click', function () {
+				var panel = document.createElement('div');
+				panel.className = 'offline-panel';
+				panel.innerHTML = '<div class="box"><h3>Keyboard shortcuts</h3><ul style="list-style:none;padding:0">' +
+					'<li><b>Tab</b> — indent line</li>' +
+					'<li><b>Cmd/Ctrl+B</b> — bold (**…**)</li>' +
+					'<li><b>Cmd/Ctrl+I</b> — italic (*…*)</li>' +
+					'<li><b>Cmd/Ctrl+F</b> — find &amp; replace</li>' +
+					'<li><b>Cmd/Ctrl+S</b> — save now</li>' +
+					'</ul><p><button type="button" class="btn" id="help-close">Close</button></p></div>';
+				document.body.appendChild(panel);
+				panel.querySelector('#help-close').addEventListener('click', function () { panel.remove(); });
+			});
+
+			// --- insert element buttons (formatting toolbar) ---
+			// Each button drops a Fountain element at the cursor and selects the
+			// part to replace (e.g. LOCATION in a scene heading), so a beginner
+			// just types over the placeholder. If text is selected first, it is
+			// reused as the placeholder.
+			function insertElement(kind) {
+				var defs = {
+					scene:      ['INT. LOCATION - DAY', 'LOCATION'],
+					action:     ['Describe the action here.', 'Describe the action here.'],
+					character:  ['CHARACTER NAME', 'CHARACTER NAME'],
+					dialogue:   ['Dialogue line here.', 'Dialogue line here.'],
+					paren:      ['(beat)', 'beat'],
+					transition: ['FADE OUT.', 'FADE OUT.']
+				};
+				var d = defs[kind];
+				if (!d) return;
+				var start = editor.selectionStart, end = editor.selectionEnd;
+				var selected = editor.value.slice(start, end).trim();
+				var text = d[0], ph = d[1];
+				if (selected && ph !== 'LOCATION') {
+					if (kind === 'character') selected = selected.toUpperCase();
+					text = text.replace(ph, selected);
+				}
+				var before = editor.value.slice(0, start);
+				var after = editor.value.slice(end);
+				var lead = (before !== '' && before.slice(-1) !== '\n') ? '\n\n' : '';
+				var tail = (after.slice(0, 1) !== '\n') ? '\n\n' : '';
+				var insert = lead + text + tail;
+				var insStart = start + lead.length;
+				var insEnd = insStart + text.length;
+				editor.value = before + insert + after;
+				editor.focus();
+				var phIdx = text.indexOf(ph);
+				if (phIdx >= 0) {
+					editor.setSelectionRange(insStart + phIdx, insStart + phIdx + ph.length);
+				} else {
+					editor.setSelectionRange(insEnd, insEnd);
+				}
+				scheduleSave();
+			}
+			document.querySelectorAll('.btn-insert').forEach(function (b) {
+				b.addEventListener('click', function () { insertElement(b.getAttribute('data-element')); });
+			});
+
+			// --- "How to write" cheat-sheet panel ---
+			document.getElementById('howto-btn').addEventListener('click', function () {
+				var rows = [
+					['Scene heading', 'INT. COFFEE SHOP - DAY', 'Where and when a scene happens. Every scene starts with one.', 'scene'],
+					['Action', 'A quiet corner table. Morning light.', 'Plain sentences that describe what we see on screen.', 'action'],
+					['Character', 'JULIA (20s)', 'An all-caps name tells the reader who is about to speak. Optional age in parentheses.', 'character'],
+					['Dialogue', 'Lattes have gotten expensive.', 'The words the character says — always the line right after their name.', 'dialogue'],
+					['Parenthetical', '(beat)', 'A tiny acting note, in parentheses, between the name and the dialogue.', 'paren'],
+					['Transition', 'FADE OUT.', 'How one scene moves to the next. Use sparingly; most scenes just cut.', 'transition']
+				];
+				var panel = document.createElement('div');
+				panel.className = 'offline-panel';
+				panel.setAttribute('role', 'dialog');
+				panel.setAttribute('aria-label', 'How to write a script');
+				var html = '<div class="box" style="max-width:640px"><h2 style="margin-top:0">How to write a script</h2>' +
+					'<p style="color:var(--muted);font-size:0.9rem">A script is built from a few repeated elements. Click <b>Insert</b> to drop one into your page — the part in <b>bold</b> is yours to type over.</p>' +
+					'<table style="font-size:0.85rem"><tr><th>Element</th><th>Example</th><th></th></tr>';
+				rows.forEach(function (r) {
+					html += '<tr><td><b>' + r[0] + '</b></td><td><code style="font-family:monospace">' + r[1] + '</code><br><span style="color:var(--muted);font-size:0.8rem">' + r[2] + '</span></td>' +
+						'<td><button type="button" class="btn" data-insert="' + r[3] + '">Insert</button></td></tr>';
+				});
+				html += '</table><p><button type="button" class="btn" id="howto-close">Close</button></p></div>';
+				panel.innerHTML = html;
+				document.body.appendChild(panel);
+				panel.querySelectorAll('[data-insert]').forEach(function (b) {
+					b.addEventListener('click', function () {
+						insertElement(b.getAttribute('data-insert'));
+						panel.remove();
+						document.getElementById('howto-btn').focus();
+					});
+				});
+				var closeBtn = panel.querySelector('#howto-close');
+				closeBtn.addEventListener('click', function () { panel.remove(); document.getElementById('howto-btn').focus(); });
+				panel.addEventListener('keydown', function (e) {
+					if (e.key === 'Escape') { panel.remove(); document.getElementById('howto-btn').focus(); }
+				});
+				closeBtn.focus();
+			});
+
+			// --- beat-sheet starter: 6 questions -> first-draft skeleton ---
+			document.getElementById('starter-btn').addEventListener('click', function () {
+				var qs = [
+					['hero', 'Who is your main character?', 'e.g. Maya, a cashier who wants to be a photographer'],
+					['goal', 'What do they want more than anything?', 'e.g. a solo show at the city gallery'],
+					['obstacle', 'What stands in their way?', 'e.g. she has no money and her boss schedules her every weekend'],
+					['setting', 'Where does the story happen?', 'e.g. a small town coffee shop'],
+					['stakes', 'What happens if they fail?', 'e.g. she gives up photography forever'],
+					['ending', 'How does it end?', 'e.g. she gets the show and quits her job']
+				];
+				var panel = document.createElement('div');
+				panel.className = 'offline-panel';
+				panel.setAttribute('role', 'dialog');
+				panel.setAttribute('aria-label', 'Starter questionnaire');
+				var html = '<div class="box" style="max-width:560px"><h2 style="margin-top:0">Starter — build your first draft</h2>' +
+					'<p style="color:var(--muted);font-size:0.9rem">Answer six quick questions. You will get a scene-by-scene skeleton to write into.</p>';
+				qs.forEach(function (q) {
+					html += '<div style="margin:0.6rem 0"><label for="bs-' + q[0] + '" style="display:block;font-size:0.85rem;color:var(--muted);margin-bottom:0.2rem">' + q[1] + '</label>' +
+						'<input type="text" id="bs-' + q[0] + '" class="search-input" style="width:100%;box-sizing:border-box" placeholder="' + q[2] + '"></div>';
+				});
+				html += '<p><button type="button" class="btn btn-primary" id="bs-generate">Build my skeleton</button> ' +
+					'<button type="button" class="btn" id="bs-close">Cancel</button></p></div>';
+				panel.innerHTML = html;
+				document.body.appendChild(panel);
+				panel.querySelector('#bs-generate').addEventListener('click', function () {
+					function v(id) {
+						var el = document.getElementById('bs-' + id);
+						return el ? el.value.trim() : '';
+					}
+					var hero = v('hero') || 'MAYA';
+					var goal = v('goal') || 'her dream';
+					var obstacle = v('obstacle') || 'an obstacle';
+					var setting = v('setting') || 'a coffee shop';
+					var stakes = v('stakes') || 'losing everything';
+					var ending = v('ending') || 'she gets what she wanted';
+					var cue = hero.toUpperCase();
+					if (cue.length > 20) { cue = cue.split(/\s+/)[0].toUpperCase(); }
+					var skeleton = [
+						'FADE IN:',
+						'',
+						'INT. ' + setting.toUpperCase() + ' - DAY',
+						'',
+						'[We meet ' + hero + ' in ' + setting + '. Show what their ordinary day looks like.]',
+						'',
+						cue,
+						'[First line — what ' + hero + ' says that shows who they are.]',
+						'',
+						'[The moment ' + hero + ' realizes they want ' + goal + '. Something visible happens.]',
+						'',
+						'EXT. ' + setting.toUpperCase() + ' - LATER',
+						'',
+						'[The first attempt. ' + obstacle + ' gets in the way.]',
+						'',
+						'[Midpoint: a surprise that makes ' + goal + ' harder — or more urgent.]',
+						'',
+						'[The low point. It looks like ' + hero + ' will fail, and ' + stakes + '.]',
+						'',
+						'[The final attempt. ' + hero + ' does the hard thing.]',
+						'',
+						'[The ending: ' + ending + '.]',
+						'',
+						'FADE OUT.'
+					].join('\n');
+					var atEnd = editor.selectionStart === editor.selectionEnd && editor.selectionStart === editor.value.length;
+					var lead = (editor.value.trim() === '') ? '' : '\n\n';
+					if (editor.value.trim() !== '' && !atEnd) {
+						var start = editor.selectionStart;
+						editor.value = editor.value.slice(0, start) + '\n\n' + skeleton + editor.value.slice(start);
+					} else if (editor.value.trim() === '') {
+						editor.value = skeleton;
+					} else {
+						editor.value = editor.value.replace(/\s*$/, '') + lead + skeleton;
+					}
+					editor.focus();
+					scheduleSave();
+					panel.remove();
+					document.getElementById('starter-btn').focus();
+				});
+				var closeBtn = panel.querySelector('#bs-close');
+				closeBtn.addEventListener('click', function () { panel.remove(); document.getElementById('starter-btn').focus(); });
+				panel.addEventListener('keydown', function (e) {
+					if (e.key === 'Escape') { panel.remove(); document.getElementById('starter-btn').focus(); }
+				});
+				panel.querySelector('#bs-hero').focus();
+			});
+
+			// --- keyboard shortcuts ---
+			// Tab: indent. Cmd/Ctrl+B: bold (**…**). Cmd/Ctrl+I: italic (*…*),
+			// using Fountain-style markers that survive plain-text export.
+			editor.addEventListener('keydown', function (e) {
+				if (e.key === 'Tab') {
+					e.preventDefault();
+					var start = editor.selectionStart, end = editor.selectionEnd;
+					editor.value = editor.value.slice(0, start) + '    ' + editor.value.slice(end);
+					editor.selectionStart = editor.selectionEnd = start + 4;
+					scheduleSave();
+					return;
+				}
+				if (!(e.metaKey || e.ctrlKey)) return;
+				if (e.key === 'f') {
+					e.preventDefault();
+					findBar.hidden = false;
+					findInput.focus();
+					return;
+				}
+				if (e.key === 's') {
+					e.preventDefault();
+					saveNow();
+					return;
+				}
+				var marker = e.key === 'b' ? '**' : e.key === 'i' ? '*' : null;
+				if (!marker) return;
+				e.preventDefault();
+				var start = editor.selectionStart, end = editor.selectionEnd;
+				var sel = editor.value.slice(start, end);
+				editor.value = editor.value.slice(0, start) + marker + sel + marker + editor.value.slice(end);
+				editor.selectionStart = start + marker.length;
+				editor.selectionEnd = end + marker.length;
+				scheduleSave();
+			});
+
+			// Smart import: detect screenplay elements and normalize them to
+			// conventional uppercase, while keeping every line the file had
+			// (nothing is dropped or reordered).
+			function normalizeImport(text) {
+				var lines = text.split('\n');
+				var out = [];
+				for (var i = 0; i < lines.length; i++) {
+					var raw = lines[i];
+					var t = raw.trim();
+					var next = '';
+					for (var j = i + 1; j < lines.length; j++) {
+						if (lines[j].trim()) { next = lines[j].trim(); break; }
+					}
+					if (headingRe.test(t) || transitionRe.test(t) || looksLikeCue(t, next)) {
+						out.push(t.toUpperCase());
+					} else {
+						out.push(raw);
+					}
+				}
+				return out.join('\n');
+			}
+
+			// parseFDX converts a Final Draft XML document back into plain text
+			// for the editor. Paragraph Types map to screenplay elements; each
+			// paragraph becomes one line and speech blocks are separated by
+			// blank lines so the exporter re-classifies them correctly. It is
+			// lossless in the same sense as every other import: no text inside
+			// a paragraph is dropped.
+			function parseFDX(xmlText) {
+				var doc;
+				try {
+					doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+				} catch (err) { return null; }
+				if (doc.querySelector('parsererror')) return null;
+				var lines = [];
+				var inSpeech = false;
+				var paras = doc.getElementsByTagName('Paragraph');
+				for (var i = 0; i < paras.length; i++) {
+					var t = paras[i].getAttribute('Type');
+					var txtEl = paras[i].querySelector('Text');
+					var txt = txtEl ? txtEl.textContent : '';
+					if (t === 'Scene Heading' || t === '1') { inSpeech = false; lines.push(txt); continue; }
+					if (t === 'Transition' || t === '6') { inSpeech = false; lines.push(txt); continue; }
+					if (t === 'Character' || t === '3') { inSpeech = true; lines.push(txt); continue; }
+					if (t === 'Parenthetical' || t === '5') { lines.push(txt); continue; }
+					if (t === 'Dialogue' || t === '4') { lines.push(txt); continue; }
+					if (t === 'Action' || t === '2') { inSpeech = false; lines.push(txt); continue; }
+					// Unknown types: keep the text, never drop it.
+					lines.push(txt);
+				}
+				return lines.join('\n');
+			}
+
+			// Import a .txt or .fountain file: the picker opens only when the
+			// Import button is clicked — never on page load.
+			document.getElementById('import-btn').addEventListener('click', function () {
+				document.getElementById('file-input').click();
+			});
+			document.getElementById('file-input').addEventListener('change', function (e) {
+				var file = e.target.files[0];
+				if (!file) return;
+				var reader = new FileReader();
+				reader.onload = function (ev) {
+					var text = ev.target.result;
+					if (file.name.toLowerCase().endsWith('.fdx')) {
+						var parsed = parseFDX(text);
+						if (parsed === null) {
+							statusEl.textContent = 'Import failed — not a valid FDX file';
+							return;
+						}
+						editor.value = parsed;
+					} else {
+						// Fountain files often carry a title page; lift the Title
+						// (and Byline, if present) into the metadata fields.
+						var titleMatch = text.match(/^Title:\s*(.+)$/im);
+						var bylineMatch = text.match(/^(?:Author|Credit):\s*(.+)$/im);
+						if (titleMatch) titleInput.value = titleMatch[1].trim();
+						if (bylineMatch) bylineInput.value = bylineMatch[1].trim();
+						editor.value = normalizeImport(text);
+					}
+					saveNow();
+				};
+				reader.readAsText(file);
+				e.target.value = '';
+			});
+
+			// Load a starter screenplay so a new writer can see how the
+			// formatting looks before typing their own first draft.
+			document.getElementById('sample-btn').addEventListener('click', function () {
+				if (editor.value.trim() && !window.confirm('Replace the current text with a sample screenplay?')) return;
+				editor.value = SAMPLE_SCREENPLAY;
+				storeLocal(editor.value, Date.now(), currentMeta());
+				saveNow();
+			});
+
+			function downloadBlob(text, name) {
+				var blob = new Blob([text], {type: 'text/plain'});
+				var url = URL.createObjectURL(blob);
+				var a = document.createElement('a');
+				a.href = url;
+				a.download = name;
+				a.click();
+				setTimeout(function () { URL.revokeObjectURL(url); }, 100);
+			}
+
+			// Download: format the current text client-side and save as .txt.
+			// Works fully offline — everything lives in this browser.
+			downloadLink.addEventListener('click', function (e) {
+				e.preventDefault();
+				clearTimeout(saveTimer);
+				saveNow().finally(function () {
+					downloadBlob(formatForTxt(editor.value), downloadName || 'script.txt');
+				});
+			});
+
+			// Client-side exports.
+			document.getElementById('export-fountain').addEventListener('click', function () {
+				saveNow().finally(function () {
+					downloadBlob(editor.value, (downloadName || 'script').replace(/\.txt$/, '') + '.fountain');
+				});
+			});
+			document.getElementById('export-fdx').addEventListener('click', function () {
+				saveNow().finally(function () {
+					var s = getScript(scriptId) || createScript(currentMeta());
+					s.content = editor.value;
+					downloadBlob(formatForFDX(s), (downloadName || 'script').replace(/\.txt$/, '') + '.fdx', 'application/xml');
+				});
+			});
+			document.getElementById('export-html').addEventListener('click', function () {
+				saveNow().finally(function () {
+					var s = getScript(scriptId) || createScript(currentMeta());
+					s.content = editor.value;
+					downloadBlob(formatForHTML(s), (downloadName || 'script').replace(/\.txt$/, '') + '.html', 'text/html');
+				});
+			});
+			document.getElementById('export-json-link').addEventListener('click', function () {
+				saveNow().finally(function () {
+					var s = getScript(scriptId) || createScript(currentMeta());
+					s.content = editor.value;
+					downloadJSON(s, (downloadName || 'script').replace(/\.txt$/, '') + '.json');
+				});
+			});
+
+			// Duplicate: copy this script locally and open the copy.
+			document.getElementById('duplicate-link').addEventListener('click', function () {
+				saveNow().finally(function () {
+					var s = getScript(scriptId);
+					if (!s) { statusEl.textContent = 'Nothing to duplicate yet'; return; }
+					var copy = duplicateScript(scriptId);
+					if (copy) location.href = 'editor?id=' + encodeURIComponent(copy.id);
+				});
+			});
+
+			// Leaving the page never downloads files; it only flushes an
+			// unsaved change so nothing is lost.
+			window.addEventListener('beforeunload', function () {
+				clearTimeout(saveTimer);
+				var meta = currentMeta();
+				storeLocal(editor.value, Date.now(), meta);
+				var s = getScript(scriptId);
+				if (s) {
+					s.title = meta.title; s.logline = meta.logline; s.byline = meta.byline;
+					s.contact = meta.contact; s.wordGoal = meta.wordGoal;
+					s.content = editor.value; s.updatedAt = Date.now();
+					upsertScript(s);
+				}
+			});
+		})();
+	</script>
+</body>
+</html>`

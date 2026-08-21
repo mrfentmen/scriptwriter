@@ -1,8 +1,0 @@
-# Replace your-domain.com with your real domain. Caddy obtains and renews
-# the TLS certificate automatically. Cookies are Secure, so TLS is required.
-your-domain.com {
-	reverse_proxy localhost:8080
-
-	# The app sets its own security headers; don't strip them.
-	header_up Host {host}
-}
