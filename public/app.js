@@ -83,7 +83,7 @@ function duplicateScript(id) {
 // ---- screenplay formatting (ported from format.go) --------------------------
 
 var headingRe = /^(INT\.?|EXT\.?|INT\.?\/EXT\.?|EST\.?)\s+.+/i;
-var transitionRe = /^(fade\s*(in|out|to\s*black)?|cut\s*to|dissolve\s*to|smash\s*cut\s*to|match\s*cut\s*to|iris\s*(in|out))\s*:?\s*$/i;
+var transitionRe = /^(fade\s*(in|out|to\s*black)?|cut\s*to|dissolve\s*to|smash\s*cut\s*to|match\s*cut\s*to|iris\s*(in|out))\s*[:.]?\s*$/i;
 var parenRe = /^\(.+\)\s*$/;
 
 function isAllCaps(line) {
@@ -278,6 +278,53 @@ function formatForHTML(script) {
   b.push('</body>');
   b.push('</html>');
   return b.join('\n') + '\n';
+}
+
+// ---- insert elements (pure logic, shared by the editor and tests) -----------
+
+// elementDefs[kind] -> [template text, placeholder to select]
+var elementDefs = {
+  scene:      ['INT. LOCATION - DAY', 'LOCATION'],
+  action:     ['Describe the action here.', 'Describe the action here.'],
+  character:  ['CHARACTER NAME', 'CHARACTER NAME'],
+  dialogue:   ['Dialogue line here.', 'Dialogue line here.'],
+  paren:      ['(beat)', 'beat'],
+  transition: ['FADE OUT.', 'FADE OUT.']
+};
+
+// computeInsert(value, selStart, selEnd, kind) is a pure function: it takes
+// the current editor text and selection and returns { value, selStart, selEnd }
+// describing the text after inserting a screenplay element at the cursor, with
+// the placeholder pre-selected so the writer can type over it. If text is
+// selected, it is reused as the placeholder (uppercased for character cues).
+// Returns null for an unknown kind.
+function computeInsert(value, selStart, selEnd, kind) {
+  var d = elementDefs[kind];
+  if (!d) return null;
+  var start = selStart, end = selEnd;
+  var selected = value.slice(start, end).trim();
+  var text = d[0], ph = d[1];
+  if (selected && ph !== 'LOCATION') {
+    if (kind === 'character') selected = selected.toUpperCase();
+    text = text.replace(ph, selected);
+  }
+  var before = value.slice(0, start);
+  var after = value.slice(end);
+  var lead = (before !== '' && before.slice(-1) !== '\n') ? '\n\n' : '';
+  var tail = (after.slice(0, 1) !== '\n') ? '\n\n' : '';
+  var insert = lead + text + tail;
+  var insStart = start + lead.length;
+  var insEnd = insStart + text.length;
+  var phIdx = text.indexOf(ph);
+  var newSelStart, newSelEnd;
+  if (phIdx >= 0) {
+    newSelStart = insStart + phIdx;
+    newSelEnd = newSelStart + ph.length;
+  } else {
+    newSelStart = insEnd;
+    newSelEnd = insEnd;
+  }
+  return { value: before + insert + after, selStart: newSelStart, selEnd: newSelEnd };
 }
 
 // ---- misc helpers -----------------------------------------------------------

@@ -116,11 +116,12 @@ rely on it for real work."
    a dropdown with per-template descriptions, and every screenplay element
    is click-to-explain — click FADE IN or INT. LOCATION in the editor and
    a popup explains what it is and how to write it.)
-4. **Testing depth.** The core flow is verified in a real browser, but the
-   app currently has no automated test suite of its own (the Go test suite
-   died with the backend). Adding a lightweight JS test harness for the
-   formatter, the zip writer, and the localStorage layer is the top
-   engineering task.
+4. **Testing depth.** *Done.* The pure logic now has an automated test suite
+   (`npm test`, 40 tests, Node's built-in runner): formatter
+   byte-losslessness, storage CRUD against a localStorage shim, zip writer
+   structural validity + content round-trips, and the `computeInsert` insert
+   logic. CI runs it on every push. What could still be added: browser-level
+   tests (Playwright) for the editor's DOM wiring.
 5. **Analytics (optional).** If you ever want to know how many people use
    it, a privacy-respecting counter (e.g. Cloudflare Web Analytics, free)
    is a small add.

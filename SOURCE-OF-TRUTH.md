@@ -143,6 +143,30 @@ them is VOWS.md §5.
 - No secrets, no env vars, no bindings, no D1 — the deploy is a static
   file upload and cannot fail on configuration that does not exist.
 
+## Automated tests
+
+The pure logic (formatter, storage, zip writer, insert logic) has an
+automated test suite run with Node's built-in test runner:
+
+- `npm test` — runs `test/*.test.js` (40 tests, no dependencies).
+- `test/helpers.js` loads `public/app.js` into a Node VM with a
+  localStorage shim and a minimal DOM stub, so browser-only functions are
+  testable headlessly.
+- `test/formatter.test.js` — byte-losslessness of `formatForTxt` (every
+  non-empty input line survives), element classification, FDX/HTML escaping.
+- `test/storage.test.js` — create/upsert/get/delete/restore/purge/emptyTrash/
+  duplicate against the localStorage shim, including undo-history cleanup.
+- `test/zip.test.js` — the dependency-free zip writer produces structurally
+  valid archives (parsed by a minimal reader in the test) with byte-exact
+  content round-trips and a CRC32 known-vector check.
+- `test/insert.test.js` — the pure `computeInsert` logic for all six
+  elements: placeholder pre-selection, spacing rules, selection reuse, and
+  unknown-kind rejection.
+
+CI (`.github/workflows/ci.yml`) runs `npm test` on every push and PR to
+`main`. The editor's `insertElement` and the tests share one source of
+truth — `computeInsert` in `app.js`.
+
 ## How to verify the app is working
 
 The acceptance battery (used for TASKS-SPEC 2 and 3):

@@ -1,0 +1,12 @@
+{
+  "name": "scriptwriter",
+  "version": "2.0.0",
+  "description": "ScriptWriter — a free static screenplay editor. No backend, no accounts; scripts live in the browser.",
+  "private": true,
+  "scripts": {
+    "test": "node --test 'test/*.test.js'"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

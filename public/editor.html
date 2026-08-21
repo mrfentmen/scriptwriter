@@ -483,7 +483,7 @@ editor.addEventListener('input', function () {
 			// The textarea is never rewritten; this is only a styled view, per
 			// Vow #2. Heuristics mirror format.go (deliberately simplified).
 			var headingRe = /^(INT\.?|EXT\.?|INT\.?\/EXT\.?|EST\.?)\s+.+/i;
-			var transitionRe = /^(fade\s*(in|out|to\s*black)?|cut\s*to|dissolve\s*to|smash\s*cut\s*to|match\s*cut\s*to|iris\s*(in|out))\s*:?\s*$/i;
+			var transitionRe = /^(fade\s*(in|out|to\s*black)?|cut\s*to|dissolve\s*to|smash\s*cut\s*to|match\s*cut\s*to|iris\s*(in|out))\s*[:.]?\s*$/i;
 			var parenRe = /^\(.+\)\s*$/;
 			function isAllCaps(s) { return /^[A-Z][A-Z0-9 .'\-]*$/.test(s) && /[A-Z]/.test(s); }
 			function looksLikeCue(line, next) {
@@ -965,38 +965,11 @@ editor.addEventListener('input', function () {
 			// just types over the placeholder. If text is selected first, it is
 			// reused as the placeholder.
 			function insertElement(kind) {
-				var defs = {
-					scene:      ['INT. LOCATION - DAY', 'LOCATION'],
-					action:     ['Describe the action here.', 'Describe the action here.'],
-					character:  ['CHARACTER NAME', 'CHARACTER NAME'],
-					dialogue:   ['Dialogue line here.', 'Dialogue line here.'],
-					paren:      ['(beat)', 'beat'],
-					transition: ['FADE OUT.', 'FADE OUT.']
-				};
-				var d = defs[kind];
-				if (!d) return;
-				var start = editor.selectionStart, end = editor.selectionEnd;
-				var selected = editor.value.slice(start, end).trim();
-				var text = d[0], ph = d[1];
-				if (selected && ph !== 'LOCATION') {
-					if (kind === 'character') selected = selected.toUpperCase();
-					text = text.replace(ph, selected);
-				}
-				var before = editor.value.slice(0, start);
-				var after = editor.value.slice(end);
-				var lead = (before !== '' && before.slice(-1) !== '\n') ? '\n\n' : '';
-				var tail = (after.slice(0, 1) !== '\n') ? '\n\n' : '';
-				var insert = lead + text + tail;
-				var insStart = start + lead.length;
-				var insEnd = insStart + text.length;
-				setEditor(before + insert + after);
+				var res = computeInsert(editor.value, editor.selectionStart, editor.selectionEnd, kind);
+				if (!res) return;
+				setEditor(res.value);
 				editor.focus();
-				var phIdx = text.indexOf(ph);
-				if (phIdx >= 0) {
-					editor.setSelectionRange(insStart + phIdx, insStart + phIdx + ph.length);
-				} else {
-					editor.setSelectionRange(insEnd, insEnd);
-				}
+				editor.setSelectionRange(res.selStart, res.selEnd);
 				scheduleSave();
 			}
 			document.querySelectorAll('.btn-insert').forEach(function (b) {
