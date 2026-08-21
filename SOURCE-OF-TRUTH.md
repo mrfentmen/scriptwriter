@@ -78,10 +78,12 @@ vow (VOWS.md §1 and §6) and a future test target (TASKS-SPEC 4d).
 
 ## Templates
 
-Six starter templates ship in `app.js`: Feature Film, TV Pilot, Short
-Film, Stage Play, YouTube Script, plus a blank script. Each is a structural
-skeleton — scene headings, character cues, dialogue placeholders, and
-act-level beats with bracketed instructions — not a finished story.
+Twelve starter templates ship in `app.js`: Untitled Script (blank),
+Feature Film, TV Pilot, Short Film, Stage Play, YouTube Script, Horror,
+Comedy, Documentary, Music Video, Thriller, and Rom-Com. Each is a
+structural skeleton — scene headings, character cues, dialogue
+placeholders, and act-level beats with bracketed instructions — not a
+finished story.
 Selecting one (via the "+ New Script" dropdown, which shows a description
 of each template) creates a script whose `content` is the template text;
 the user's own words replace it from that point on.

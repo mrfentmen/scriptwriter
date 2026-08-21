@@ -58,9 +58,11 @@ client-side app:**
 
 ## Phase 2 — Shipped and verified (complete)
 
-- **List page** (`/`) — create a blank script or from 6 premade structural
-  templates (Feature Film, TV Pilot, Short Film, Stage Play, YouTube), see
-  all local scripts with search, open, duplicate, or trash them.
+- **List page** (`/`) — create a blank script or from 12 premade structural
+  templates (Feature Film, TV Pilot, Short Film, Stage Play, YouTube,
+  Horror, Comedy, Documentary, Music Video, Thriller, Rom-Com), each with
+  a description in the dropdown; see all local scripts with search, open,
+  duplicate, or trash them.
 - **Editor** (`/editor.html`) — full-screen writing surface with a live
   formatted view (scene headings, character cues, dialogue, transitions,
   parentheticals, action), starter content, find/replace, stats (word
