@@ -191,24 +191,31 @@
 				overlay.style.justifyContent = 'center';
 				overlay.style.background = 'rgba(0,0,0,0.45)';
 				overlay.style.zIndex = '60';
-				overlay.innerHTML = '<div class="empty" style="max-width:420px;width:90%;text-align:left"><h2 style="margin-top:0">Start a new script</h2>' +
+				var tplOptions = Object.keys(scriptTemplates).map(function (k) {
+					var t = scriptTemplates[k];
+					return '<option value="' + k + '">' + t.title + '</option>';
+				}).join('');
+				overlay.innerHTML = '<div class="empty" style="max-width:440px;width:90%;text-align:left"><h2 style="margin-top:0">Start a new script</h2>' +
 					'<p style="color:var(--muted);font-size:0.9rem">Pick a starting point — you can edit every word after. Scripts are saved in this browser.</p>' +
-					'<p><a href="#" class="btn btn-primary" data-tpl="blank">Blank script</a></p>' +
-					'<p><a href="#" class="btn" data-tpl="feature">Feature film (3 acts)</a></p>' +
-					'<p><a href="#" class="btn" data-tpl="tv">TV pilot</a></p>' +
-					'<p><a href="#" class="btn" data-tpl="short">Short film</a></p>' +
-					'<p><a href="#" class="btn" data-tpl="stage">Stage play</a></p>' +
-					'<p><a href="#" class="btn" data-tpl="youtube">YouTube script</a></p>' +
-					'<p><button type="button" class="btn" id="tpl-close">Cancel</button></p></div>';
+					'<label for="tpl-select" class="visually-hidden">Template</label>' +
+					'<select id="tpl-select" style="width:100%;padding:0.5rem;font-size:0.95rem;margin-bottom:0.5rem">' + tplOptions + '</select>' +
+					'<p id="tpl-desc" style="color:var(--muted);font-size:0.9rem;margin:0 0 0.75rem"></p>' +
+					'<p style="margin-bottom:0.5rem"><button type="button" class="btn btn-primary" id="tpl-create">Create script</button> ' +
+					'<button type="button" class="btn" id="tpl-close">Cancel</button></p></div>';
 				document.body.appendChild(overlay);
-				overlay.querySelectorAll('a[data-tpl]').forEach(function (a) {
-					a.addEventListener('click', function (e) {
-						e.preventDefault();
-						var tpl = a.getAttribute('data-tpl');
-						var script = createScript(tpl === 'blank' ? null : scriptTemplates[tpl]);
-						upsertScript(script);
-						location.href = 'editor?id=' + encodeURIComponent(script.id);
-					});
+				var sel = overlay.querySelector('#tpl-select');
+				var descEl = overlay.querySelector('#tpl-desc');
+				function showTplDesc() {
+					var t = scriptTemplates[sel.value];
+					descEl.textContent = (t && t.desc) ? t.desc : '';
+				}
+				sel.addEventListener('change', showTplDesc);
+				showTplDesc();
+				overlay.querySelector('#tpl-create').addEventListener('click', function () {
+					var tpl = sel.value;
+					var script = createScript(tpl === 'blank' ? null : scriptTemplates[tpl]);
+					upsertScript(script);
+					location.href = 'editor?id=' + encodeURIComponent(script.id);
 				});
 				overlay.querySelector('#tpl-close').addEventListener('click', function () { overlay.remove(); });
 				overlay.addEventListener('keydown', function (ev) {

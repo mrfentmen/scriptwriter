@@ -78,9 +78,22 @@ vow (VOWS.md §1 and §6) and a future test target (TASKS-SPEC 4d).
 
 ## Templates
 
-Twelve starter templates ship in `app.js` (Feature Film, TV Episode, Short
-Film, and more). Selecting one on the list page creates a script whose
-`content` is the template text — the user's own words from that point on.
+Six starter templates ship in `app.js`: Feature Film, TV Pilot, Short
+Film, Stage Play, YouTube Script, plus a blank script. Each is a structural
+skeleton — scene headings, character cues, dialogue placeholders, and
+act-level beats with bracketed instructions — not a finished story.
+Selecting one (via the "+ New Script" dropdown, which shows a description
+of each template) creates a script whose `content` is the template text;
+the user's own words replace it from that point on.
+
+## Click-to-explain
+
+Every screenplay element can explain itself. In the formatted view, each
+classified element (scene heading, character, dialogue, parenthetical,
+transition, action) is clickable; in the raw textarea, clicking any line
+classifies it the same way. Either way a popup explains what the element
+is, how to write it, and shows an example. The dictionary lives in
+`elementExplain` in `editor.html`.
 
 ## Undo/redo
 

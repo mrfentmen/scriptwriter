@@ -54,6 +54,11 @@
 		.fv-paren {margin: 0.2rem 0 0.2rem 3.5rem; font-style: italic;}
 		.fv-transition {font-weight: bold; text-transform: uppercase; text-align: right; margin: 0.8rem 0;}
 		.fv-action {margin: 0.4rem 0;}
+		.fv-heading, .fv-cue, .fv-dialogue, .fv-paren, .fv-transition, .fv-action {cursor: pointer;}
+		.explain-popup {position: fixed; z-index: 200; max-width: 320px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.18); padding: 0.75rem 0.9rem; font-size: 0.85rem; line-height: 1.45; color: var(--text);}
+		.explain-popup b {display: block; margin-bottom: 0.25rem;}
+		.explain-popup span {display: block; margin-bottom: 0.25rem; color: var(--muted);}
+		.explain-popup code {display: inline-block; margin-top: 0.25rem; background: var(--border); border-radius: 4px; padding: 0.15rem 0.4rem; font-size: 0.8rem;}
 		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--muted);}
 		.footer a {color: var(--accent); text-decoration: none;}
 		.goal-bar {display: inline-block; width: 140px; height: 8px; background: var(--btn-bg); border-radius: 4px; vertical-align: middle; overflow: hidden;}
@@ -482,15 +487,130 @@ editor.addEventListener('input', function () {
 					for (var j = i + 1; j < lines.length; j++) {
 						if (lines[j].trim()) { next = lines[j].trim(); break; }
 					}
-					if (headingRe.test(t)) { inSpeech = false; out.push('<div class="fv-heading">' + escHtml(t.toUpperCase()) + '</div>'); }
-					else if (transitionRe.test(t)) { inSpeech = false; out.push('<div class="fv-transition">' + escHtml(t.toUpperCase()) + '</div>'); }
-					else if (looksLikeCue(t, next)) { inSpeech = true; out.push('<div class="fv-cue">' + escHtml(t) + '</div>'); }
-					else if (inSpeech && parenRe.test(t)) { out.push('<div class="fv-paren">' + escHtml(t) + '</div>'); }
-					else if (inSpeech) { out.push('<div class="fv-dialogue">' + escHtml(t) + '</div>'); }
-					else { inSpeech = false; out.push('<div class="fv-action">' + escHtml(t) + '</div>'); }
+					if (headingRe.test(t)) { inSpeech = false; out.push('<div class="fv-heading" data-explain="scene">' + escHtml(t.toUpperCase()) + '</div>'); }
+					else if (transitionRe.test(t)) { inSpeech = false; out.push('<div class="fv-transition" data-explain="transition">' + escHtml(t.toUpperCase()) + '</div>'); }
+					else if (looksLikeCue(t, next)) { inSpeech = true; out.push('<div class="fv-cue" data-explain="character">' + escHtml(t) + '</div>'); }
+					else if (inSpeech && parenRe.test(t)) { out.push('<div class="fv-paren" data-explain="paren">' + escHtml(t) + '</div>'); }
+					else if (inSpeech) { out.push('<div class="fv-dialogue" data-explain="dialogue">' + escHtml(t) + '</div>'); }
+					else { inSpeech = false; out.push('<div class="fv-action" data-explain="action">' + escHtml(t) + '</div>'); }
 				}
 				formattedView.innerHTML = out.join('\n');
 			}
+
+			// --- click-to-explain: every screenplay element can explain itself ---
+			// elementExplain[kind] -> { name, what, how, example }
+			var elementExplain = {
+				scene: {
+					name: 'Scene heading',
+					what: 'Tells the reader WHERE and WHEN a scene happens. Every scene starts with one.',
+					how: 'INT. = interior (inside), EXT. = exterior (outside). Then the place, then DAY or NIGHT.',
+					example: 'INT. COFFEE SHOP - DAY'
+				},
+				action: {
+					name: 'Action',
+					what: 'Plain sentences describing what we see on screen.',
+					how: 'Write short, visual sentences in present tense. No camera directions needed.',
+					example: 'A quiet corner table. Morning light through the window.'
+				},
+				character: {
+					name: 'Character',
+					what: 'An all-caps name tells the reader who is about to speak.',
+					how: 'Name in ALL CAPS, then the dialogue on the next line. Optional age in parentheses.',
+					example: 'JULIA (20s) → “Lattes have gotten expensive.”'
+				},
+				dialogue: {
+					name: 'Dialogue',
+					what: 'The words the character says out loud.',
+					how: 'Always the line right after the character name.',
+					example: '“Lattes have gotten expensive.”'
+				},
+				paren: {
+					name: 'Parenthetical',
+					what: 'A tiny acting note between the name and the dialogue.',
+					how: 'Keep it to a word or two. Use sparingly — actors hate being over-directed.',
+					example: '(beat)  (whispering)'
+				},
+				transition: {
+					name: 'Transition',
+					what: 'How one scene moves to the next.',
+					how: 'Use sparingly — most scenes just cut. FADE IN opens the script, FADE OUT closes it.',
+					example: 'FADE IN: / FADE OUT. / CUT TO:'
+				}
+			};
+			var explainPopup = null;
+			function closeExplain() {
+				if (explainPopup) { explainPopup.remove(); explainPopup = null; }
+			}
+			function showExplain(kind, clientX, clientY) {
+				var info = elementExplain[kind];
+				if (!info) return;
+				closeExplain();
+				var pop = document.createElement('div');
+				pop.className = 'explain-popup';
+				pop.setAttribute('role', 'tooltip');
+				pop.innerHTML = '<b>' + info.name + '</b><br><span>' + info.what + '</span><br><span>' + info.how + '</span>' +
+					'<br><code>' + escHtml(info.example) + '</code>';
+				document.body.appendChild(pop);
+				// Position above the click, clamped to the viewport.
+				var w = pop.offsetWidth, h = pop.offsetHeight;
+				var x = Math.min(Math.max(8, clientX - w / 2), window.innerWidth - w - 8);
+				var y = Math.max(8, clientY - h - 12);
+				pop.style.left = x + 'px';
+				pop.style.top = y + 'px';
+				explainPopup = pop;
+			}
+			// Clicking an element in the formatted view explains it.
+			formattedView.addEventListener('click', function (e) {
+				var el = e.target.closest('[data-explain]');
+				if (el) showExplain(el.getAttribute('data-explain'), e.clientX, e.clientY);
+			});
+			// Clicking a line in the raw textarea explains the element at the caret.
+			function classifyAtLine(lineText, prevLine, nextLine) {
+				var t = lineText.trim();
+				if (!t) return null;
+				if (headingRe.test(t)) return 'scene';
+				if (transitionRe.test(t)) return 'transition';
+				if (looksLikeCue(t, nextLine)) return 'character';
+				if (parenRe.test(t)) return 'paren';
+				// A line right after a character cue (or a parenthetical) is dialogue.
+				var prevT = (prevLine || '').trim();
+				if (looksLikeCue(prevT, t) || parenRe.test(prevT)) return 'dialogue';
+				return 'action';
+			}
+			editor.addEventListener('click', function (e) {
+				var caret = editor.selectionStart;
+				var before = editor.value.slice(0, caret);
+				var lineStart = before.lastIndexOf('\n') + 1;
+				var lineEnd = editor.value.indexOf('\n', caret);
+				if (lineEnd === -1) lineEnd = editor.value.length;
+				var line = editor.value.slice(lineStart, lineEnd);
+				var prevStart = before.lastIndexOf('\n', lineStart - 2) + 1;
+				if (prevStart < 0) prevStart = 0;
+				var prev = editor.value.slice(prevStart, lineStart);
+				var nextStart = lineEnd + 1;
+				var nextEnd = editor.value.indexOf('\n', nextStart);
+				if (nextEnd === -1) nextEnd = editor.value.length;
+				var next = editor.value.slice(nextStart, nextEnd);
+				var kind = classifyAtLine(line, prev, next);
+				if (kind) showExplain(kind, e.clientX, e.clientY);
+			});
+			editor.addEventListener('click', function (e) {
+				var caret = editor.selectionStart;
+				var before = editor.value.slice(0, caret);
+				var lineStart = before.lastIndexOf('\n') + 1;
+				var lineEnd = editor.value.indexOf('\n', caret);
+				if (lineEnd === -1) lineEnd = editor.value.length;
+				var line = editor.value.slice(lineStart, lineEnd);
+				var nextStart = lineEnd + 1;
+				var nextEnd = editor.value.indexOf('\n', nextStart);
+				if (nextEnd === -1) nextEnd = editor.value.length;
+				var next = editor.value.slice(nextStart, nextEnd);
+				var kind = classifyAtLine(line, next);
+				if (kind) showExplain(kind, e.clientX, e.clientY);
+			});
+			document.addEventListener('click', function (e) {
+				if (explainPopup && !explainPopup.contains(e.target) && !e.target.closest('[data-explain]') && e.target !== editor) closeExplain();
+			});
 			formatToggle.addEventListener('change', function () {
 				if (formatToggle.checked) {
 					renderFormatted();

@@ -58,9 +58,9 @@ client-side app:**
 
 ## Phase 2 — Shipped and verified (complete)
 
-- **List page** (`/`) — create a blank script or from 12 premade templates
-  (Feature Film, TV Episode, Short Film, etc.), see all local scripts with
-  search, open, duplicate, or trash them.
+- **List page** (`/`) — create a blank script or from 6 premade structural
+  templates (Feature Film, TV Pilot, Short Film, Stage Play, YouTube), see
+  all local scripts with search, open, duplicate, or trash them.
 - **Editor** (`/editor.html`) — full-screen writing surface with a live
   formatted view (scene headings, character cues, dialogue, transitions,
   parentheticals, action), starter content, find/replace, stats (word
@@ -110,7 +110,10 @@ rely on it for real work."
    the landing page so nobody is surprised.
 3. **Editor polish.** Real production writers will want: more template
    categories, keyboard-first navigation, and a print-to-PDF path that is
-   more robust than browser print.
+   more robust than browser print. (Already shipped: the template picker is
+   a dropdown with per-template descriptions, and every screenplay element
+   is click-to-explain — click FADE IN or INT. LOCATION in the editor and
+   a popup explains what it is and how to write it.)
 4. **Testing depth.** The core flow is verified in a real browser, but the
    app currently has no automated test suite of its own (the Go test suite
    died with the backend). Adding a lightweight JS test harness for the
