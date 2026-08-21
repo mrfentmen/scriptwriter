@@ -106,7 +106,11 @@ selected), Character → `CHARACTER NAME`, Dialogue → `Dialogue line here.`,
 Action, ( ), Transition. Keyboard shortcuts: Ctrl/Cmd+1..6 insert each
 element, and Ctrl/Cmd+Space opens a floating + menu (bottom-right button)
 with the same options. Selecting text first makes the insert reuse it (e.g.
-a highlighted name becomes an all-caps character cue).
+a highlighted name becomes an all-caps character cue). On screens under
+500px wide the toolbar wraps into compact rows (title/logline stay
+full-width), the Ctrl hints hide, the format bar stays sticky at the top,
+and the floating button and menu items are sized for touch targets —
+verified at 393×852 (iPhone-size viewport).
 
 ## Undo/redo
 

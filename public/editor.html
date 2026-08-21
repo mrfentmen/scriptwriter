@@ -93,10 +93,19 @@
 		.conflict-note a {color: var(--danger-text); font-weight: bold;}
 		@media (max-width: 720px) {
 			.toolbar {gap: 0.3rem;}
+			.toolbar .btn {padding: 0.32rem 0.55rem; font-size: 0.8rem;}
 			.title-input, .logline-input {flex: 1 1 100%; min-width: 0;}
 			.meta-row .meta-input, .meta-row .goal-input {flex: 1 1 100%; min-width: 0;}
 			.textarea-wrapper, .formatted-view {height: 60vh;}
 			.header {flex-wrap: wrap; gap: 0.4rem;}
+		}
+		@media (max-width: 500px) {
+			.toolbar {flex-direction: row; flex-wrap: wrap; align-items: center;}
+			.format-bar .kbd, .insert-menu .kbd {display: none;}
+			.floating-insert {width: 48px; height: 48px; font-size: 1.6rem; right: 0.9rem; bottom: 0.9rem;}
+			.format-bar {position: sticky; top: 0; z-index: 40;}
+			.format-bar .btn {padding: 0.5rem 0.65rem; font-size: 0.85rem;}
+			.insert-menu button {padding: 0.7rem 0.8rem; font-size: 0.95rem;}
 		}
 		.visually-hidden {position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;}
 		body.focus-mode .header, body.focus-mode .toolbar, body.focus-mode .meta-row, body.focus-mode .share-panel, body.focus-mode .find-bar, body.focus-mode .footer, body.focus-mode .ad-banner, body.focus-mode .ad-interstitial, body.focus-mode .conflict-note {display: none;}
@@ -121,7 +130,7 @@
 		.ad-corner-bl {bottom: 4px; left: 4px;}
 		.ad-corner-br {bottom: 4px; right: 4px;}
 		@media print {.ad-corner {display: none;}}
-		@media (max-width: 500px) {.toolbar {flex-direction: column; align-items: stretch;} .title-input {width: 100%;}}
+
 	</style>
 	<script>
 		(function () {
