@@ -95,6 +95,17 @@ classifies it the same way. Either way a popup explains what the element
 is, how to write it, and shows an example. The dictionary lives in
 `elementExplain` in `editor.html`.
 
+## Quick insert (for writers who know the format)
+
+The editor's "Insert:" bar (sticky at the top of the writing area) drops a
+screenplay element at the cursor with the placeholder pre-selected so the
+writer just types over it: Scene heading → `INT. LOCATION - DAY` (LOCATION
+selected), Character → `CHARACTER NAME`, Dialogue → `Dialogue line here.`,
+Action, ( ), Transition. Keyboard shortcuts: Ctrl/Cmd+1..6 insert each
+element, and Ctrl/Cmd+Space opens a floating + menu (bottom-right button)
+with the same options. Selecting text first makes the insert reuse it (e.g.
+a highlighted name becomes an all-caps character cue).
+
 ## Undo/redo
 
 Each script keeps a bounded undo stack at `sw:undo:{id}` (40 snapshots max,

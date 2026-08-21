@@ -33,9 +33,12 @@
 		.header h1 {margin: 0; font-size: 1.5rem;}
 		.user-info {color: var(--muted); font-size: 0.9rem;}
 		.toolbar {margin-bottom: 1rem; padding: 0.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;}
-		.format-bar {margin-top: -0.5rem; padding-top: 0.35rem; border-top: none; border-radius: 0 0 4px 4px; gap: 0.3rem;}
-		.format-label {font-size: 0.8rem; color: var(--muted);}
-		.format-bar .btn {padding: 0.25rem 0.55rem; font-size: 0.78rem;}
+		.format-bar {margin-top: -0.5rem; padding: 0.4rem 0.5rem; border-top: 2px solid var(--accent); border-radius: 0 0 6px 6px; gap: 0.35rem; background: var(--card); position: sticky; top: 0; z-index: 40; box-shadow: 0 2px 6px rgba(0,0,0,0.08);}
+		.format-label {font-size: 0.85rem; font-weight: bold; color: var(--accent); text-transform: uppercase; letter-spacing: 0.03em;}
+		.format-bar .btn {padding: 0.4rem 0.8rem; font-size: 0.85rem; font-weight: 600; background: var(--btn-bg); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; color: var(--text); transition: background 0.15s, transform 0.05s;}
+		.format-bar .btn:hover {background: var(--btn-hover); border-color: var(--accent);}
+		.format-bar .btn:active {transform: translateY(1px);}
+		.format-bar .kbd {font-size: 0.68rem; color: var(--muted); font-weight: normal; margin-left: 0.25rem;}
 		.toolbar .btn {display: inline-block; padding: 0.4rem 0.8rem; font-size: 0.85rem; cursor: pointer; border: none; border-radius: 4px; background: var(--btn-bg); color: var(--text); font-family: inherit; text-decoration: none;}
 		.toolbar .btn:hover {background: var(--btn-hover);}
 		.toolbar .btn-download {background: var(--ok-bg); color: var(--ok-text);}
@@ -55,6 +58,13 @@
 		.fv-transition {font-weight: bold; text-transform: uppercase; text-align: right; margin: 0.8rem 0;}
 		.fv-action {margin: 0.4rem 0;}
 		.fv-heading, .fv-cue, .fv-dialogue, .fv-paren, .fv-transition, .fv-action {cursor: pointer;}
+		.floating-insert {position: fixed; right: 1.25rem; bottom: 1.25rem; z-index: 90; width: 56px; height: 56px; border-radius: 50%; border: none; background: var(--accent, #1a73e8); color: #fff; font-size: 1.9rem; line-height: 1; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.25); display: flex; align-items: center; justify-content: center; transition: transform 0.12s;}
+		.floating-insert:hover {transform: scale(1.08);}
+		.floating-insert.open {transform: rotate(45deg);}
+		.insert-menu {position: fixed; z-index: 91; min-width: 190px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.2); padding: 0.35rem;}
+		.insert-menu button {display: block; width: 100%; text-align: left; padding: 0.5rem 0.7rem; border: none; background: none; color: var(--text); font-size: 0.9rem; border-radius: 5px; cursor: pointer; font-family: inherit;}
+		.insert-menu button:hover {background: var(--btn-hover);}
+		.insert-menu .kbd {float: right; color: var(--muted); font-size: 0.72rem;}
 		.explain-popup {position: fixed; z-index: 200; max-width: 320px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.18); padding: 0.75rem 0.9rem; font-size: 0.85rem; line-height: 1.45; color: var(--text);}
 		.explain-popup b {display: block; margin-bottom: 0.25rem;}
 		.explain-popup span {display: block; margin-bottom: 0.25rem; color: var(--muted);}
@@ -158,13 +168,14 @@
 	</div>
 	<div class="toolbar format-bar" id="format-bar">
 		<span class="format-label">Insert:</span>
-		<button type="button" class="btn btn-insert" data-element="scene" title="Scene heading like INT. HOUSE - DAY">Scene heading</button>
-		<button type="button" class="btn btn-insert" data-element="action" title="Plain action/description paragraph">Action</button>
-		<button type="button" class="btn btn-insert" data-element="character" title="All-caps character name">Character</button>
-		<button type="button" class="btn btn-insert" data-element="dialogue" title="Dialogue under a character name">Dialogue</button>
-		<button type="button" class="btn btn-insert" data-element="paren" title="Parenthetical like (beat)">( )</button>
-		<button type="button" class="btn btn-insert" data-element="transition" title="Transition like FADE OUT.">Transition</button>
+		<button type="button" class="btn btn-insert" data-element="scene" title="Scene heading like INT. HOUSE - DAY">Scene heading <span class="kbd">Ctrl 1</span></button>
+		<button type="button" class="btn btn-insert" data-element="character" title="All-caps character name">Character <span class="kbd">Ctrl 2</span></button>
+		<button type="button" class="btn btn-insert" data-element="dialogue" title="Dialogue under a character name">Dialogue <span class="kbd">Ctrl 3</span></button>
+		<button type="button" class="btn btn-insert" data-element="action" title="Plain action/description paragraph">Action <span class="kbd">Ctrl 4</span></button>
+		<button type="button" class="btn btn-insert" data-element="paren" title="Parenthetical like (beat)">( ) <span class="kbd">Ctrl 5</span></button>
+		<button type="button" class="btn btn-insert" data-element="transition" title="Transition like FADE OUT.">Transition <span class="kbd">Ctrl 6</span></button>
 	</div>
+	<button type="button" id="floating-insert" class="floating-insert" title="Insert a screenplay element (Ctrl+Space)" aria-label="Insert element">+</button>
 	<div class="find-bar" id="find-bar" hidden>
 		<input type="search" id="find-input" placeholder="Find…">
 		<input type="search" id="replace-input" placeholder="Replace with…">
@@ -927,6 +938,13 @@ editor.addEventListener('input', function () {
 					'<li><b>Cmd/Ctrl+S</b> — save now</li>' +
 					'<li><b>Cmd/Ctrl+Z</b> — undo (survives reloads)</li>' +
 					'<li><b>Cmd/Ctrl+Shift+Z</b> — redo</li>' +
+					'<li><b>Ctrl+1</b> — insert scene heading</li>' +
+					'<li><b>Ctrl+2</b> — insert character</li>' +
+					'<li><b>Ctrl+3</b> — insert dialogue</li>' +
+					'<li><b>Ctrl+4</b> — insert action</li>' +
+					'<li><b>Ctrl+5</b> — insert parenthetical ( )</li>' +
+					'<li><b>Ctrl+6</b> — insert transition</li>' +
+					'<li><b>Ctrl+Space</b> — floating insert menu</li>' +
 					'</ul><p><button type="button" class="btn" id="help-close">Close</button></p></div>';
 				document.body.appendChild(panel);
 				panel.querySelector('#help-close').addEventListener('click', function () { panel.remove(); });
@@ -974,6 +992,59 @@ editor.addEventListener('input', function () {
 			}
 			document.querySelectorAll('.btn-insert').forEach(function (b) {
 				b.addEventListener('click', function () { insertElement(b.getAttribute('data-element')); });
+			});
+
+			// --- keyboard shortcuts: Ctrl/Cmd+1..6 insert elements, Ctrl+Space opens the floating menu ---
+			var insertKeys = { '1': 'scene', '2': 'character', '3': 'dialogue', '4': 'action', '5': 'paren', '6': 'transition' };
+			document.addEventListener('keydown', function (e) {
+				if ((e.ctrlKey || e.metaKey) && insertKeys[e.key]) {
+					e.preventDefault();
+					insertElement(insertKeys[e.key]);
+					return;
+				}
+				if ((e.ctrlKey || e.metaKey) && e.code === 'Space') {
+					e.preventDefault();
+					toggleInsertMenu();
+				}
+			});
+
+			// --- floating + insert menu ---
+			var floatingBtn = document.getElementById('floating-insert');
+			var insertMenu = null;
+			var insertMenuItems = [
+				['scene', 'Scene heading'], ['character', 'Character'], ['dialogue', 'Dialogue'],
+				['action', 'Action'], ['paren', '( ) Parenthetical'], ['transition', 'Transition']
+			];
+			function closeInsertMenu() {
+				if (insertMenu) { insertMenu.remove(); insertMenu = null; }
+				floatingBtn.classList.remove('open');
+			}
+			function toggleInsertMenu() {
+				if (insertMenu) { closeInsertMenu(); return; }
+				insertMenu = document.createElement('div');
+				insertMenu.className = 'insert-menu';
+				insertMenu.setAttribute('role', 'menu');
+				insertMenuItems.forEach(function (item) {
+					var b = document.createElement('button');
+					b.setAttribute('role', 'menuitem');
+					b.innerHTML = item[1] + ' <span class="kbd">Ctrl ' + (insertMenuItems.indexOf(item) + 1) + '</span>';
+					b.addEventListener('click', function () {
+						insertElement(item[0]);
+						closeInsertMenu();
+						editor.focus();
+					});
+					insertMenu.appendChild(b);
+				});
+				document.body.appendChild(insertMenu);
+				// Position the menu above the floating button.
+				var r = floatingBtn.getBoundingClientRect();
+				insertMenu.style.right = (window.innerWidth - r.right) + 'px';
+				insertMenu.style.bottom = (window.innerHeight - r.top + 10) + 'px';
+				floatingBtn.classList.add('open');
+			}
+			floatingBtn.addEventListener('click', toggleInsertMenu);
+			document.addEventListener('click', function (e) {
+				if (insertMenu && !insertMenu.contains(e.target) && e.target !== floatingBtn) closeInsertMenu();
 			});
 
 			// --- "How to write" cheat-sheet panel ---
