@@ -68,7 +68,10 @@ client-side app:**
 - **Trash** (`/trash.html`) — deleted scripts with permanent delete or
   restore.
 - **Export** — .txt (screenplay-formatted), Fountain, FDX, HTML, and JSON,
-  all generated client-side.
+  all generated client-side; per-script downloads plus a "Backup all
+  (.zip)" and "Backup (.json)" for the whole library.
+- **Undo/redo** — Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z that survive reloads
+  (bounded snapshots per script, coalesced typing bursts).
 - **Ads** — the banner + four-corner ad placements (`contactae2000@gmail.com
   your ad here`) on every page.
 - **Legal** — privacy policy, terms of service, robots.txt, sitemap.xml.
@@ -76,7 +79,25 @@ client-side app:**
   `https://scriptwriter.contactae2000.workers.dev`, verified end-to-end in a
   real browser (create → type → autosave → list → trash → restore → export).
 
-## Phase 3 — What is left before production-ready (current)
+## Phase 3 — Hardening (mostly complete)
+
+The following production-hardening items shipped and are verified in a real
+browser:
+
+- **Backup affordances.** The list page carries a one-time dismissible
+  notice — "Your scripts are saved only in this browser" — plus two
+  one-click backups: **Backup all (.zip)** (every script as a formatted
+  .txt inside a valid zip, built client-side with a dependency-free zip
+  writer) and **Backup (.json)** (full fidelity, importable).
+- **Persistent undo/redo.** Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (or Ctrl+Y)
+  now undo/redo across reloads — snapshots are stored under
+  `sw:undo:{id}`, bounded to 40 steps with typing-burst coalescing. Undo
+  history is deleted when a script is purged from the trash.
+- **Print-to-PDF.** The editor's Print button renders the formatted view
+  and opens the browser print dialog (save as PDF), with ad corners hidden
+  on paper.
+
+## Phase 4 — What is left before production-ready (current)
 
 These are the honest gaps. None blocks basic use; each blocks "real people
 rely on it for real work."
@@ -84,25 +105,21 @@ rely on it for real work."
 1. **A custom domain.** The site lives on a `workers.dev` subdomain. For a
    production product you want a real domain (and HTTPS via Cloudflare,
    which is free). This is the single highest-impact remaining item.
-2. **Backup guidance.** localStorage is device-local. If the user's browser
-   data is cleared or the device dies, their scripts are gone. The .txt
-   download is the durable copy, but the app should *tell* users this — a
-   one-time banner or a settings note — and ideally offer a one-click
-   "export all as .zip" backup.
-3. **Cross-device story.** With no accounts, there is no sync. That is a
+2. **Cross-device story.** With no accounts, there is no sync. That is a
    deliberate trade (free, private, no accounts), but it should be stated on
    the landing page so nobody is surprised.
-4. **Editor polish.** Real production writers will want: undo history that
-   survives reload (currently undo is in-memory), more template categories,
-   and a print-to-PDF path that is more robust than browser print.
-5. **Testing depth.** The core flow is verified in a real browser, but the
+3. **Editor polish.** Real production writers will want: more template
+   categories, keyboard-first navigation, and a print-to-PDF path that is
+   more robust than browser print.
+4. **Testing depth.** The core flow is verified in a real browser, but the
    app currently has no automated test suite of its own (the Go test suite
    died with the backend). Adding a lightweight JS test harness for the
-   formatter and the localStorage layer is the top engineering task.
-6. **Analytics (optional).** If you ever want to know how many people use
+   formatter, the zip writer, and the localStorage layer is the top
+   engineering task.
+5. **Analytics (optional).** If you ever want to know how many people use
    it, a privacy-respecting counter (e.g. Cloudflare Web Analytics, free)
    is a small add.
-7. **Ad inventory.** The placeholder ad blocks are in place everywhere; the
+6. **Ad inventory.** The placeholder ad blocks are in place everywhere; the
    actual ad seller needs to replace the placeholder text.
 
 ## Done means verified

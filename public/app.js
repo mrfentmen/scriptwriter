@@ -60,9 +60,12 @@ function restoreScript(id) {
 
 function purgeScript(id) {
   saveScripts(loadScripts().filter(function (s) { return String(s.id) !== String(id); }));
+  try { localStorage.removeItem('sw:undo:' + id); } catch (e) {}
 }
 
 function emptyTrash() {
+  var purged = loadScripts().filter(function (s) { return s.deletedAt; });
+  purged.forEach(function (s) { try { localStorage.removeItem('sw:undo:' + s.id); } catch (e) {} });
   saveScripts(loadScripts().filter(function (s) { return !s.deletedAt; }));
 }
 
@@ -301,6 +304,108 @@ function downloadBlob(text, name, mime) {
 
 function downloadJSON(obj, name) {
   downloadBlob(JSON.stringify(obj, null, 2), name, 'application/json');
+}
+
+// ---- zip backup (STORE method, no compression — fine for text) ------------
+
+function crc32Table() {
+  var t = [];
+  for (var n = 0; n < 256; n++) {
+    var c = n;
+    for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+}
+
+function crc32Bytes(bytes, table) {
+  var crc = 0xFFFFFFFF;
+  for (var i = 0; i < bytes.length; i++) crc = table[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+// buildZip(files) — files: [{ name, content }]. Returns a Uint8Array of a
+// valid .zip using stored (uncompressed) entries, which is all text needs.
+function buildZip(files) {
+  var enc = new TextEncoder();
+  var table = crc32Table();
+  var d = new Date();
+  var dosTime = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF;
+  var dosDate = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+  // All local file entries first, then the central directory, then EOCD.
+  var locals = [];
+  var central = [];
+  var offset = 0;
+  files.forEach(function (f) {
+    var nameBytes = enc.encode(f.name);
+    var dataBytes = enc.encode(f.content);
+    var crc = crc32Bytes(dataBytes, table);
+    var len = dataBytes.length;
+    var local = new Uint8Array(30 + nameBytes.length + len);
+    var lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, dosTime, true);
+    lv.setUint16(12, dosDate, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, len, true);
+    lv.setUint32(22, len, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    local.set(dataBytes, 30 + nameBytes.length);
+    locals.push(local);
+    central.push({ nameBytes: nameBytes, len: len, crc: crc, offset: offset, dosTime: dosTime, dosDate: dosDate });
+    offset += local.length;
+  });
+  var centralStart = offset;
+  var centralSize = 0;
+  central.forEach(function (c) {
+    var cen = new Uint8Array(46 + c.nameBytes.length);
+    var cv = new DataView(cen.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, c.dosTime, true);
+    cv.setUint16(14, c.dosDate, true);
+    cv.setUint32(16, c.crc, true);
+    cv.setUint32(20, c.len, true);
+    cv.setUint32(24, c.len, true);
+    cv.setUint16(28, c.nameBytes.length, true);
+    cv.setUint32(42, c.offset, true);
+    cen.set(c.nameBytes, 46);
+    locals.push(cen);
+    centralSize += cen.length;
+  });
+  var eocd = new Uint8Array(22);
+  var ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, central.length, true);
+  ev.setUint16(10, central.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, centralStart, true);
+  locals.push(eocd);
+  var total = 0;
+  locals.forEach(function (c) { total += c.length; });
+  var out = new Uint8Array(total);
+  var pos = 0;
+  locals.forEach(function (c) { out.set(c, pos); pos += c.length; });
+  return out;
+}
+
+function downloadZip(files, name) {
+  var blob = new Blob([buildZip(files)], { type: 'application/zip' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
 }
 
 function fmtDate(ms) {

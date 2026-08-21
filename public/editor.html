@@ -307,6 +307,85 @@
 				saveTimer = setTimeout(saveNow, 800);
 			}
 
+			// --- persistent undo/redo (survives reloads) ---
+			// Snapshots are stored under sw:undo:{id} alongside the script, so
+			// Ctrl+Z works even after a reload. Bounded: 40 snapshots max, and
+			// rapid consecutive keystrokes coalesce into a single undo step.
+			var undoStack = [];
+			var redoStack = [];
+			var lastUndoAt = 0;
+			var undoKey = function () { return 'sw:undo:' + scriptId; };
+			function loadUndo() {
+				undoStack = []; redoStack = [];
+				try {
+					var raw = localStorage.getItem(undoKey());
+					if (raw) {
+						var d = JSON.parse(raw);
+						if (Array.isArray(d.undo)) undoStack = d.undo;
+						if (Array.isArray(d.redo)) redoStack = d.redo;
+					}
+				} catch (e) {}
+			}
+			function persistUndo() {
+				try { localStorage.setItem(undoKey(), JSON.stringify({ undo: undoStack, redo: redoStack })); } catch (e) {}
+			}
+			function trimUndo() {
+				// Keep the most recent 40 snapshots.
+				if (undoStack.length > 40) undoStack.splice(0, undoStack.length - 40);
+			}
+			function pushUndo(prev) {
+				var now = Date.now();
+				// Coalesce a typing burst (snapshots < 2s apart) into one step.
+				if (undoStack.length && now - lastUndoAt < 2000) {
+					undoStack[undoStack.length - 1] = prev;
+				} else {
+					undoStack.push(prev);
+				}
+				lastUndoAt = now;
+				redoStack = [];
+				trimUndo();
+				persistUndo();
+			}
+			function applyUndoRedo(content) {
+				editor.value = content;
+				lastValue = content;
+				updateLineNumbers();
+				updateStats();
+				storeLocal(content, Date.now());
+				if (formatToggle.checked) renderFormatted();
+				statusEl.textContent = 'Restored';
+				saveNow();
+			}
+			function undo() {
+				if (!undoStack.length) return;
+				redoStack.push(editor.value);
+				applyUndoRedo(undoStack.pop());
+				persistUndo();
+			}
+			function redo() {
+				if (!redoStack.length) return;
+				undoStack.push(editor.value);
+				trimUndo();
+				applyUndoRedo(redoStack.pop());
+				persistUndo();
+			}
+			var lastValue = editor.value;
+			// Programmatic edits (find/replace, starter, sample, import) must go
+			// through here so they participate in undo and autosave.
+			function setEditor(v) {
+				if (editor.value === v) return;
+				pushUndo(editor.value);
+				editor.value = v;
+				lastValue = v;
+				scheduleSave();
+				if (formatToggle.checked) renderFormatted();
+			}
+			editor.addEventListener('keydown', function (e) {
+				if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo(); return; }
+				if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); redo(); return; }
+				if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
+			});
+
 			// Load the script from localStorage (the source of truth now).
 			(function hydrate() {
 				var s = getScript(scriptId);
@@ -333,9 +412,17 @@
 				}
 				updateLineNumbers();
 				updateStats();
+				lastValue = editor.value;
+				loadUndo();
 			})();
 
-editor.addEventListener('input', scheduleSave);
+editor.addEventListener('input', function () {
+				if (lastValue !== editor.value) {
+					pushUndo(lastValue);
+					lastValue = editor.value;
+				}
+				scheduleSave();
+			});
 			titleInput.addEventListener('input', scheduleSave);
 			loglineInput.addEventListener('input', scheduleSave);
 			bylineInput.addEventListener('input', scheduleSave);
@@ -690,7 +777,7 @@ editor.addEventListener('input', scheduleSave);
 				var start = matches[matchIndex];
 				var needle = findInput.value;
 				var replace = replaceInput.value;
-				editor.value = editor.value.slice(0, start) + replace + editor.value.slice(start + needle.length);
+				setEditor(editor.value.slice(0, start) + replace + editor.value.slice(start + needle.length));
 				findMatches(findInput.value);
 				showMatch();
 				scheduleSave();
@@ -700,7 +787,7 @@ editor.addEventListener('input', scheduleSave);
 				var replace = replaceInput.value;
 				if (!needle) return;
 				var re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-				editor.value = editor.value.replace(re, replace);
+				setEditor(editor.value.replace(re, replace));
 				findMatches(findInput.value);
 				matchIndex = 0;
 				showMatch();
@@ -718,6 +805,8 @@ editor.addEventListener('input', scheduleSave);
 					'<li><b>Cmd/Ctrl+I</b> — italic (*…*)</li>' +
 					'<li><b>Cmd/Ctrl+F</b> — find &amp; replace</li>' +
 					'<li><b>Cmd/Ctrl+S</b> — save now</li>' +
+					'<li><b>Cmd/Ctrl+Z</b> — undo (survives reloads)</li>' +
+					'<li><b>Cmd/Ctrl+Shift+Z</b> — redo</li>' +
 					'</ul><p><button type="button" class="btn" id="help-close">Close</button></p></div>';
 				document.body.appendChild(panel);
 				panel.querySelector('#help-close').addEventListener('click', function () { panel.remove(); });
@@ -753,7 +842,7 @@ editor.addEventListener('input', scheduleSave);
 				var insert = lead + text + tail;
 				var insStart = start + lead.length;
 				var insEnd = insStart + text.length;
-				editor.value = before + insert + after;
+				setEditor(before + insert + after);
 				editor.focus();
 				var phIdx = text.indexOf(ph);
 				if (phIdx >= 0) {
@@ -873,11 +962,11 @@ editor.addEventListener('input', scheduleSave);
 					var lead = (editor.value.trim() === '') ? '' : '\n\n';
 					if (editor.value.trim() !== '' && !atEnd) {
 						var start = editor.selectionStart;
-						editor.value = editor.value.slice(0, start) + '\n\n' + skeleton + editor.value.slice(start);
+						setEditor(editor.value.slice(0, start) + '\n\n' + skeleton + editor.value.slice(start));
 					} else if (editor.value.trim() === '') {
-						editor.value = skeleton;
+						setEditor(skeleton);
 					} else {
-						editor.value = editor.value.replace(/\s*$/, '') + lead + skeleton;
+						setEditor(editor.value.replace(/\s*$/, '') + lead + skeleton);
 					}
 					editor.focus();
 					scheduleSave();
@@ -899,7 +988,7 @@ editor.addEventListener('input', scheduleSave);
 				if (e.key === 'Tab') {
 					e.preventDefault();
 					var start = editor.selectionStart, end = editor.selectionEnd;
-					editor.value = editor.value.slice(0, start) + '    ' + editor.value.slice(end);
+					setEditor(editor.value.slice(0, start) + '    ' + editor.value.slice(end));
 					editor.selectionStart = editor.selectionEnd = start + 4;
 					scheduleSave();
 					return;
@@ -920,8 +1009,7 @@ editor.addEventListener('input', scheduleSave);
 				if (!marker) return;
 				e.preventDefault();
 				var start = editor.selectionStart, end = editor.selectionEnd;
-				var sel = editor.value.slice(start, end);
-				editor.value = editor.value.slice(0, start) + marker + sel + marker + editor.value.slice(end);
+				var sel = editor.value.slice(start, end);					setEditor(editor.value.slice(0, start) + marker + sel + marker + editor.value.slice(end));
 				editor.selectionStart = start + marker.length;
 				editor.selectionEnd = end + marker.length;
 				scheduleSave();
@@ -997,7 +1085,7 @@ editor.addEventListener('input', scheduleSave);
 							statusEl.textContent = 'Import failed — not a valid FDX file';
 							return;
 						}
-						editor.value = parsed;
+						setEditor(parsed);
 					} else {
 						// Fountain files often carry a title page; lift the Title
 						// (and Byline, if present) into the metadata fields.
@@ -1005,7 +1093,7 @@ editor.addEventListener('input', scheduleSave);
 						var bylineMatch = text.match(/^(?:Author|Credit):\s*(.+)$/im);
 						if (titleMatch) titleInput.value = titleMatch[1].trim();
 						if (bylineMatch) bylineInput.value = bylineMatch[1].trim();
-						editor.value = normalizeImport(text);
+						setEditor(normalizeImport(text));
 					}
 					saveNow();
 				};
@@ -1017,7 +1105,7 @@ editor.addEventListener('input', scheduleSave);
 			// formatting looks before typing their own first draft.
 			document.getElementById('sample-btn').addEventListener('click', function () {
 				if (editor.value.trim() && !window.confirm('Replace the current text with a sample screenplay?')) return;
-				editor.value = SAMPLE_SCREENPLAY;
+				setEditor(SAMPLE_SCREENPLAY);
 				storeLocal(editor.value, Date.now(), currentMeta());
 				saveNow();
 			});

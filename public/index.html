@@ -58,6 +58,9 @@
 		.footer {margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--muted);}
 		.footer a {color: var(--accent); text-decoration: none;}
 		.note {color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem;}
+		.local-notice {display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.75rem 0; padding: 0.6rem 0.9rem; background: #fff8e1; border: 1px solid #e0c06a; border-radius: 6px; color: #5a4a10; font-size: 0.88rem;}
+		.dark .local-notice {background: #3a3213; border-color: #6a5a1f; color: #e8dba0;}
+		.local-notice .btn {padding: 0.2rem 0.5rem; font-size: 0.85rem;}
 		@media (max-width: 500px) {th:nth-child(3), td:nth-child(3) {display: none;}}
 	</style>
 	<script>
@@ -82,9 +85,14 @@
 	</div>
 	<div class="ad-banner" id="ad-banner">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div>
 	<div class="ad-corner ad-corner-tl">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-tr">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-bl">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div><div class="ad-corner ad-corner-br">Your ad here &mdash; <a href="mailto:contactae2000@gmail.com">contactae2000@gmail.com</a></div>
+	<div class="local-notice" id="local-notice" role="note" hidden>
+		<span>Your scripts are saved <strong>only in this browser</strong> — clearing browser data deletes them. Download a copy to keep them safe.</span>
+		<button type="button" class="btn" id="notice-dismiss" aria-label="Dismiss">✕</button>
+	</div>
 	<div class="list-actions" id="main">
 		<button type="button" class="btn btn-primary" id="new-script-link">+ New Script</button>
-		<button type="button" class="btn" id="export-all-link" title="Download every script as one JSON file">Backup all (.json)</button>
+		<button type="button" class="btn" id="export-all-link" title="Download every script as one .txt file inside a zip">Backup all (.zip)</button>
+		<button type="button" class="btn" id="export-all-json-link" title="Download every script as one JSON file">Backup (.json)</button>
 		<label class="sort-label" for="sort-select">Sort:</label>
 		<select id="sort-select" style="width:auto;padding:0.35rem 0.6rem;">
 			<option value="updated-desc">Recently updated</option>
@@ -208,7 +216,28 @@
 				});
 			});
 
+			// Local-only notice: shown once per browser until dismissed, so users
+			// know their scripts live only on this device and to keep copies.
+			var noticeEl = document.getElementById('local-notice');
+			var dismissBtn = document.getElementById('notice-dismiss');
+			try {
+				if (!localStorage.getItem('sw:notice-dismissed')) noticeEl.hidden = false;
+			} catch (e) {}
+			if (dismissBtn) dismissBtn.addEventListener('click', function () {
+				noticeEl.hidden = true;
+				try { localStorage.setItem('sw:notice-dismissed', '1'); } catch (e) {}
+			});
+
 			document.getElementById('export-all-link').addEventListener('click', function () {
+				var scripts = loadScripts().filter(function (s) { return !s.deletedAt; });
+				if (!scripts.length) { window.alert('No scripts to back up yet.'); return; }
+				var files = scripts.map(function (s) {
+					return { name: slugify(s.title) + '.txt', content: formatForTxt(s.content) };
+				});
+				downloadZip(files, 'scriptwriter-backup.zip');
+			});
+
+			document.getElementById('export-all-json-link').addEventListener('click', function () {
 				var scripts = loadScripts().filter(function (s) { return !s.deletedAt; });
 				if (!scripts.length) { window.alert('No scripts to back up yet.'); return; }
 				downloadJSON({ app: 'ScriptWriter', exportedAt: new Date().toISOString(), scripts: scripts }, 'scriptwriter-backup.json');

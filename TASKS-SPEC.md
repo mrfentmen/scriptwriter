@@ -96,29 +96,36 @@ fragile wasm/DO/D1 stack.
 
 ---
 
-## Task 4 — Production hardening (next)
+## Task 4 — Production hardening (mostly done) [DONE]
 
 **Purpose.** Close the honest gaps from Roadmap Phase 3.
 
 **Sub-tasks.**
-- **4a. Custom domain.** Point a real domain at the Workers deployment
-  (Cloudflare, free). Acceptance: the site serves over HTTPS on the domain
-  and the old workers.dev URL redirects or remains as a backup.
-- **4b. Backup affordance.** Add a one-time "scripts live only in this
-  browser — download your .txt files" notice, plus a "Download all as .zip"
-  button on the list page. Acceptance: a user can produce a complete copy
-  of every script in two clicks.
-- **4c. Persist undo history.** Keep undo state across reloads by storing a
-  bounded undo stack alongside each script. Acceptance: typing, reloading,
-  and undoing restores the text to the state before the last edit.
-- **4d. Automated JS tests.** Add a lightweight test harness (Node + a
-  minimal DOM shim, or Playwright) covering the formatter's line
-  classification and the localStorage layer. Acceptance: the formatter
-  tests assert byte-losslessness on representative inputs; the storage
-  tests cover create/update/trash/restore/delete. Run in CI.
-- **4e. Editor polish.** More template categories, a print-friendly layout
-  for PDF via the browser, and keyboard-first navigation. Acceptance: each
-  item is listed with its own acceptance criteria when picked up.
+- **4a. Custom domain.** *Pending — needs the user's domain.* Point a real
+  domain at the Workers deployment (Cloudflare, free). Acceptance: the
+  site serves over HTTPS on the domain.
+- **4b. Backup affordance. [DONE]** The list page shows a one-time
+  dismissible "scripts live only in this browser" notice, and offers both
+  "Backup all (.zip)" (every script as a formatted .txt in a valid zip,
+  built with a dependency-free client-side zip writer) and "Backup
+  (.json)". Acceptance: a user can produce a complete copy of every
+  script in two clicks; verified by unzipping the produced file and
+  checking every script's text is present.
+- **4c. Persistent undo history. [DONE]** Undo/redo state is stored under
+  `sw:undo:{id}` (bounded to 40 snapshots, typing bursts coalesced) and
+  restored on load, so Ctrl/Cmd+Z works across reloads. Purging a script
+  from the trash deletes its undo history. Acceptance: typing, reloading,
+  and undoing restores the text to the state before the last edit —
+  verified in a real browser including redo and reload persistence.
+- **4d. Automated JS tests.** *Next up.* Add a lightweight test harness
+  (Node + a minimal DOM shim, or Playwright) covering the formatter's line
+  classification, the zip writer, and the localStorage layer. Acceptance:
+  the formatter tests assert byte-losslessness on representative inputs;
+  the storage tests cover create/update/trash/restore/delete. Run in CI.
+- **4e. Editor polish.** *Next up.* More template categories, a
+  print-friendly layout for PDF via the browser (the Print button already
+  renders the formatted view and hides ads on paper), and keyboard-first
+  navigation.
 
 **Acceptance criteria (whole task).** Every sub-task above passes its own
 criteria, and the Phase 2 browser battery still passes unchanged afterward.

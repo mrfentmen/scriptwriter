@@ -82,6 +82,21 @@ Twelve starter templates ship in `app.js` (Feature Film, TV Episode, Short
 Film, and more). Selecting one on the list page creates a script whose
 `content` is the template text — the user's own words from that point on.
 
+## Undo/redo
+
+Each script keeps a bounded undo stack at `sw:undo:{id}` (40 snapshots max,
+typing bursts coalesced into one step). Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z
+or Ctrl+Y redoes, and both survive reloads because the stack is stored in
+localStorage. The stack is deleted when the script is purged from the trash.
+
+## Backup
+
+The list page shows a one-time dismissible notice that scripts live only in
+this browser, plus two whole-library backups: "Backup all (.zip)" (every
+script as a formatted .txt inside a valid zip, built by the dependency-free
+`buildZip` writer in `app.js`) and "Backup (.json)" (full fidelity,
+importable).
+
 ## Ads
 
 Every page renders one banner and four corner slots with the text
